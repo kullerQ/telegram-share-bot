@@ -28,6 +28,7 @@ from telegram_share_bot.handlers.state import (
     _user_download_counts,
 )
 from telegram_share_bot.media.models import DownloadedMedia, MediaKind, TimeRange
+from telegram_share_bot.media.work import MediaWorkSupervisor
 from telegram_share_bot.storage.media_cache import MediaCache
 
 
@@ -134,6 +135,52 @@ class TestInlineRequestLifecycle(unittest.IsolatedAsyncioTestCase):
             await task
         await self._drain_finalizers()
         self.assertNotIn(42, _user_download_counts(self.context))
+
+    async def test_explicit_cancel_stops_upload_and_releases_media_and_capacity(self) -> None:
+        supervisor = MediaWorkSupervisor(1)
+        self.context.application.bot_data["media_work_supervisor"] = supervisor
+        active, denial = await _reserve_inline_request(
+            self.context, inline_message_id="inline-1", result_id="result-1", user_id=42
+        )
+        self.assertIsNone(denial)
+        assert active is not None
+        work = Path(self.temp_dir.name) / "cancelled-work"
+        work.mkdir()
+        path = work / "prepared.mp4"
+        path.write_bytes(b"fixture")
+        media = DownloadedMedia(path, "Prepared", MediaKind.VIDEO, 5, 1920, 1080)
+        entered = asyncio.Event()
+
+        async def upload(*_args: object, **_kwargs: object) -> None:
+            entered.set()
+            await asyncio.Event().wait()
+
+        self.context.bot.edit_message_media = AsyncMock()
+        with (
+            patch("telegram_share_bot.handlers.prepare.download_media",
+                  AsyncMock(return_value=media)),
+            patch("telegram_share_bot.handlers.prepare._upload_for_file_id",
+                  AsyncMock(side_effect=upload)),
+        ):
+            task = asyncio.create_task(_prepare_inline_media(
+                self.context, inline_message_id="inline-1", url="https://youtu.be/example",
+                result_id="result-1", user_id=42, active_request=active,
+            ))
+            _attach_inline_task(self.context, "inline-1", active, task)
+            await asyncio.wait_for(entered.wait(), timeout=1)
+            query = MagicMock(data="cancel:result-1", inline_message_id="inline-1",
+                              from_user=MagicMock(id=42), answer=AsyncMock())
+            await cancel_callback(MagicMock(callback_query=query), self.context)
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        await self._drain_finalizers()
+        self.context.bot.edit_message_media.assert_not_awaited()
+        self.assertFalse(path.exists())
+        self.assertNotIn("inline-1", _active_inline_map(self.context))
+        self.assertNotIn(42, _user_download_counts(self.context))
+        lease = await supervisor.try_acquire(10)
+        self.assertIsNotNone(lease)
+        await lease.release()
 
     async def test_stale_cancel_token_cannot_cancel_replacement_generation(self) -> None:
         active, denial = await _reserve_inline_request(

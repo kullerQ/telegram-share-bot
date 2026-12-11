@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
+
+from telegram.constants import ChatType
+from telegram.error import BadRequest, NetworkError, TelegramError
 
 from telegram_share_bot import strings
 from telegram_share_bot.config import Settings
@@ -16,7 +20,11 @@ from telegram_share_bot.handlers.delivery import (
     _send_media_to_chat,
     _upload_for_file_id,
 )
-from telegram_share_bot.handlers.direct import _run_direct_download
+from telegram_share_bot.handlers.direct import (
+    _edit_direct_status,
+    _run_direct_download,
+    video_command,
+)
 from telegram_share_bot.handlers.preferences import _RenderedCaption
 from telegram_share_bot.handlers.prepare import _prepare_inline_media
 from telegram_share_bot.handlers.trace import _SendTrace
@@ -26,6 +34,7 @@ from telegram_share_bot.media.models import (
     MediaKind,
     VideoMetadataError,
 )
+from telegram_share_bot.media.work import MediaWorkSupervisor
 from telegram_share_bot.storage.media_cache import CachedMedia, MediaCache
 from telegram_share_bot.storage.user_settings import UserSharingSettings
 
@@ -74,6 +83,86 @@ class TestVideoDeliveryGeometry(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self) -> None:
         self.temp.cleanup()
+
+    def _command_update(self, status: object, url: str | None = None) -> MagicMock:
+        message = MagicMock(
+            text=f"/video {url or self.url}", chat_id=1, reply_text=AsyncMock(return_value=status)
+        )
+        return MagicMock(
+            effective_message=message,
+            effective_chat=MagicMock(type=ChatType.PRIVATE),
+            effective_user=MagicMock(id=42),
+        )
+
+    async def _assert_capacity_released(self, supervisor: MediaWorkSupervisor) -> None:
+        from telegram_share_bot.handlers.state import _user_download_counts
+
+        self.assertNotIn(42, _user_download_counts(self.context))
+        lease = await supervisor.try_acquire(10)
+        self.assertIsNotNone(lease)
+        await lease.release()
+
+    async def test_video_command_delivers_once_despite_failing_progress_edits(self) -> None:
+        supervisor = MediaWorkSupervisor(1)
+        self.context.application.bot_data["media_work_supervisor"] = supervisor
+        errors = (
+            BadRequest("synthetic edit rejection"),
+            NetworkError("synthetic connection error"),
+            TelegramError("synthetic edit failure"),
+        )
+        for index, error in enumerate(errors):
+            with self.subTest(error=type(error).__name__):
+                self.media.path.parent.mkdir(exist_ok=True)
+                self.media.path.write_bytes(b"fixture")
+                self.context.bot.send_video.reset_mock()
+                status = MagicMock(edit_text=AsyncMock(side_effect=error), delete=AsyncMock())
+
+                async def download(**kwargs: object) -> DownloadedMedia:
+                    await asyncio.to_thread(kwargs["on_optimizing"])
+                    await asyncio.to_thread(kwargs["on_normalizing"])
+                    return self.media
+
+                url = f"{self.url}{index}"
+                with patch(
+                    "telegram_share_bot.handlers.direct.download_media",
+                    AsyncMock(side_effect=download),
+                ):
+                    await video_command(self._command_update(status, url), self.context)
+                self.context.bot.send_video.assert_awaited_once()
+                status.delete.assert_awaited_once()
+                self.assertGreaterEqual(status.edit_text.await_count, 4)
+                self.assertIsNotNone(await self.cache.get_preferred_video(url))
+                self.assertFalse(self.media.path.exists())
+                await self._assert_capacity_released(supervisor)
+
+    async def test_video_command_task_cancellation_during_progress_releases_capacity(self) -> None:
+        supervisor = MediaWorkSupervisor(1)
+        self.context.application.bot_data["media_work_supervisor"] = supervisor
+        entered = asyncio.Event()
+
+        async def pending_edit(text: str) -> None:
+            if text == strings.DIRECT_DOWNLOADING:
+                raise NetworkError("synthetic progress failure")
+            entered.set()
+            await asyncio.Event().wait()
+
+        status = MagicMock(edit_text=AsyncMock(side_effect=pending_edit), delete=AsyncMock())
+        with patch("telegram_share_bot.handlers.direct.download_media",
+                   AsyncMock(return_value=self.media)) as download:
+            task = asyncio.create_task(video_command(self._command_update(status), self.context))
+            await asyncio.wait_for(entered.wait(), timeout=1)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        download.assert_awaited_once()
+        self.assertFalse(self.media.path.exists())
+        self.context.bot.send_video.assert_not_awaited()
+        await self._assert_capacity_released(supervisor)
+
+    async def test_final_status_edits_still_report_telegram_errors(self) -> None:
+        status = MagicMock(edit_text=AsyncMock(side_effect=NetworkError("synthetic failure")))
+        with self.assertRaises(NetworkError):
+            await _edit_direct_status(status, strings.DIRECT_UPLOAD_FAILED)
 
     async def test_fresh_and_cached_video_and_animation_keep_portrait_geometry(self) -> None:
         for kind in (MediaKind.VIDEO, MediaKind.ANIMATION):

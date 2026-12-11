@@ -359,6 +359,14 @@ async def _edit_direct_status(status_message: Message, text: str) -> None:
             raise
 
 
+async def _edit_direct_progress(status_message: Message, text: str) -> None:
+    """Keep an unavailable progress message from interrupting media delivery."""
+    try:
+        await _edit_direct_status(status_message, text)
+    except TelegramError as exc:
+        logger.debug("Could not update direct progress category=%s", type(exc).__name__)
+
+
 async def _remove_completed_direct_status(status_message: Message) -> None:
     """Remove transient progress text after its media has been delivered."""
     try:
@@ -508,7 +516,7 @@ async def _run_direct_download(
                 ensure_full_media_duration(
                     direct_stream.duration, settings.max_media_duration_seconds
                 )
-                await _edit_direct_status(status_message, strings.DIRECT_UPLOADING)
+                await _edit_direct_progress(status_message, strings.DIRECT_UPLOADING)
                 file_id_info = await _upload_direct_url_for_file_id(
                     context, settings, direct_stream
                 )
@@ -544,7 +552,7 @@ async def _run_direct_download(
                     return
                 trace.event("direct_url_fallback", failure="telegram_fetch")
 
-        await _edit_direct_status(status_message, strings.DIRECT_DOWNLOADING)
+        await _edit_direct_progress(status_message, strings.DIRECT_DOWNLOADING)
         loop = asyncio.get_running_loop()
 
         def show_optimization_status(
@@ -554,7 +562,7 @@ async def _run_direct_download(
                 "audio_analysis" if message == strings.CHECKING_AUDIO_VOLUME else "optimization"
             )
             future = asyncio.run_coroutine_threadsafe(
-                _edit_direct_status(status_message, message), loop
+                _edit_direct_progress(status_message, message), loop
             )
             with contextlib.suppress(Exception):
                 future.result(timeout=5)
@@ -582,7 +590,7 @@ async def _run_direct_download(
             on_worker_registered=register_worker,
         )
         trace.event("download", stage_started_at=download_started_at)
-        await _edit_direct_status(status_message, strings.DIRECT_UPLOADING)
+        await _edit_direct_progress(status_message, strings.DIRECT_UPLOADING)
         upload_started_at = time.monotonic()
         sent_msg = await _send_media_to_chat(
             context,
