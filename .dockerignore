@@ -43,3 +43,8 @@ docker-compose*.yml
 .cursor/
 .vscode/
 .idea/
+
+# Local agent instructions and skills
+AGENTS.md
+.agents/
+.codex/
