@@ -197,7 +197,10 @@ class TestExtractInfoCache(unittest.TestCase):
                 path.write_bytes(b"video-bytes")
                 return path
 
-            with patch("telegram_share_bot.media.transfer.create_youtube_dl") as mock_cls:
+            with (
+                patch("telegram_share_bot.media.transfer.is_safe_media_url", return_value=True),
+                patch("telegram_share_bot.media.transfer.create_youtube_dl") as mock_cls,
+            ):
                 mock_cls.return_value.__enter__.return_value = mock_ydl
                 with patch(
                     "telegram_share_bot.media.transfer._resolve_downloaded_path",
@@ -292,7 +295,10 @@ class TestExtractInfoCache(unittest.TestCase):
         )
 
         with tempfile.TemporaryDirectory() as tmp_dir:
-            with patch("telegram_share_bot.media.transfer.create_youtube_dl") as mock_cls:
+            with (
+                patch("telegram_share_bot.media.transfer.is_safe_media_url", return_value=True),
+                patch("telegram_share_bot.media.transfer.create_youtube_dl") as mock_cls,
+            ):
                 mock_cls.return_value.__enter__.return_value = mock_ydl
                 _extract_info_cached(mock_ydl, url)
 
@@ -324,7 +330,10 @@ class TestExtractInfoCache(unittest.TestCase):
         )
 
         with tempfile.TemporaryDirectory() as tmp_dir:
-            with patch("telegram_share_bot.media.transfer.create_youtube_dl") as mock_cls:
+            with (
+                patch("telegram_share_bot.media.transfer.is_safe_media_url", return_value=True),
+                patch("telegram_share_bot.media.transfer.create_youtube_dl") as mock_cls,
+            ):
                 mock_cls.return_value.__enter__.return_value = mock_ydl
                 with self.assertRaises(DownloadError):
                     _download_sync(
