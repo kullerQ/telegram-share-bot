@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from telegram.constants import ChatType
-from telegram.error import BadRequest, NetworkError, TelegramError
+from telegram.error import BadRequest, NetworkError, TelegramError, TimedOut
 
 from telegram_share_bot import strings
 from telegram_share_bot.config import Settings
@@ -25,8 +25,14 @@ from telegram_share_bot.handlers.direct import (
     _run_direct_download,
     video_command,
 )
+from telegram_share_bot.handlers.inline import chosen_inline_result
 from telegram_share_bot.handlers.preferences import _RenderedCaption
 from telegram_share_bot.handlers.prepare import _prepare_inline_media
+from telegram_share_bot.handlers.state import (
+    _active_inline_map,
+    _pending_map,
+    _user_download_counts,
+)
 from telegram_share_bot.handlers.trace import _SendTrace
 from telegram_share_bot.media.models import (
     DownloadedMedia,
@@ -316,3 +322,134 @@ class TestVideoDeliveryGeometry(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((sent.width, sent.height), (720, 1280))
         download.assert_awaited_once()
         self.context.bot.send_video.assert_awaited_once()
+
+
+    async def _assert_resources_released(self, supervisor: MediaWorkSupervisor) -> None:
+        self.assertFalse(self.media.path.exists())
+        self.assertNotIn(42, _user_download_counts(self.context))
+        lease = await supervisor.try_acquire(10)
+        self.assertIsNotNone(lease)
+        await lease.release()
+
+    async def test_rejected_upload_is_attempted_once_for_every_media_kind(self) -> None:
+        for kind, method in ((MediaKind.VIDEO, "send_video"),
+                             (MediaKind.ANIMATION, "send_animation"),
+                             (MediaKind.AUDIO, "send_audio"),
+                             (MediaKind.DOCUMENT, "send_document")):
+            with self.subTest(kind=kind):
+                sender = AsyncMock(side_effect=BadRequest("synthetic rejection"))
+                setattr(self.context.bot, method, sender)
+                media = DownloadedMedia(self.media.path, "Title", kind, 12, 720, 1280)
+                with patch(
+                    "telegram_share_bot.handlers.delivery.asyncio.sleep", AsyncMock()
+                ) as sleep:
+                    with self.assertRaises(BadRequest):
+                        await _send_media_to_chat(self.context, 1, media, self.settings)
+                sender.assert_awaited_once()
+                sleep.assert_not_awaited()
+
+    async def test_uncertain_timeout_keeps_existing_retry_behavior(self) -> None:
+        sent = _message(MediaKind.VIDEO)
+        self.context.bot.send_video.side_effect = [TimedOut(), sent]
+        with patch("telegram_share_bot.handlers.delivery.asyncio.sleep", AsyncMock()) as sleep:
+            result = await _send_media_to_chat(self.context, 1, self.media, self.settings)
+        self.assertIs(result, sent)
+        self.assertEqual(self.context.bot.send_video.await_count, 2)
+        sleep.assert_awaited_once()
+
+    async def test_video_command_rejection_releases_resources_without_caching(self) -> None:
+        supervisor = MediaWorkSupervisor(1)
+        self.context.application.bot_data["media_work_supervisor"] = supervisor
+        self.context.bot.send_video.side_effect = BadRequest("synthetic rejection")
+        status = MagicMock(
+            edit_text=AsyncMock(
+                side_effect=[BadRequest("synthetic progress rejection"), None, None]
+            ),
+            delete=AsyncMock(),
+        )
+        message = MagicMock(text=f"/video {self.url}", chat_id=1,
+                            reply_text=AsyncMock(return_value=status))
+        update = MagicMock(effective_message=message,
+                           effective_chat=MagicMock(type=ChatType.PRIVATE),
+                           effective_user=MagicMock(id=42))
+        with (
+            patch("telegram_share_bot.handlers.direct.download_media",
+                  AsyncMock(return_value=self.media)),
+            patch("telegram_share_bot.handlers.delivery.asyncio.sleep", AsyncMock()) as sleep,
+            self.assertLogs("telegram_share_bot.handlers", level="INFO") as logs,
+        ):
+            await video_command(update, self.context)
+        self.context.bot.send_video.assert_awaited_once()
+        sleep.assert_not_awaited()
+        status.edit_text.assert_awaited_with(strings.DIRECT_UPLOAD_REJECTED)
+        status.delete.assert_not_awaited()
+        self.assertTrue(any("failure=upload_rejected" in line for line in logs.output))
+        self.assertIsNone(await self.cache.get_preferred_video(self.url))
+        await self._assert_resources_released(supervisor)
+
+    async def test_chosen_inline_upload_rejection_is_terminal_and_releases_resources(self) -> None:
+        supervisor = MediaWorkSupervisor(1)
+        self.context.application.bot_data["media_work_supervisor"] = supervisor
+        self.context.bot.send_video.side_effect = BadRequest("synthetic rejection")
+        chosen = MagicMock(inline_message_id="inline-rejected", result_id="video:rejected",
+                           query=self.url, from_user=MagicMock(id=42))
+        with (
+            patch("telegram_share_bot.handlers.prepare.download_media",
+                  AsyncMock(return_value=self.media)),
+            patch("telegram_share_bot.handlers.delivery.asyncio.sleep", AsyncMock()) as sleep,
+        ):
+            await chosen_inline_result(MagicMock(chosen_inline_result=chosen), self.context)
+            task = _active_inline_map(self.context)["inline-rejected"].task
+            await task
+        self.context.bot.send_video.assert_awaited_once()
+        sleep.assert_not_awaited()
+        self.context.bot.edit_message_media.assert_not_awaited()
+        final = self.context.bot.edit_message_text.await_args.kwargs
+        self.assertEqual(final["text"], strings.INLINE_CHOSEN_UPLOAD_REJECTED)
+        self.assertEqual(final["reply_markup"].inline_keyboard, ())
+        self.assertNotIn("video:rejected", _pending_map(self.context))
+        self.assertNotIn("inline-rejected", _active_inline_map(self.context))
+        self.assertIsNone(await self.cache.get_preferred_video(self.url))
+        await self._assert_resources_released(supervisor)
+        await asyncio.sleep(0)
+
+    async def test_chosen_inline_transient_upload_retries_then_completes(self) -> None:
+        supervisor = MediaWorkSupervisor(1)
+        self.context.application.bot_data["media_work_supervisor"] = supervisor
+        self.context.bot.send_video.side_effect = [
+            NetworkError("synthetic temporary failure"), _message(MediaKind.VIDEO)
+        ]
+        chosen = MagicMock(inline_message_id="inline-transient", result_id="video:transient",
+                           query=self.url, from_user=MagicMock(id=42))
+        with (
+            patch("telegram_share_bot.handlers.prepare.download_media",
+                  AsyncMock(return_value=self.media)),
+            patch("telegram_share_bot.handlers.delivery.asyncio.sleep", AsyncMock()) as sleep,
+        ):
+            await chosen_inline_result(MagicMock(chosen_inline_result=chosen), self.context)
+            await _active_inline_map(self.context)["inline-transient"].task
+        self.assertEqual(self.context.bot.send_video.await_count, 2)
+        sleep.assert_awaited_once()
+        self.context.bot.edit_message_media.assert_awaited_once()
+        self.assertIsNotNone(await self.cache.get_preferred_video(self.url))
+        self.assertNotIn("video:transient", _pending_map(self.context))
+        self.assertNotIn("inline-transient", _active_inline_map(self.context))
+        await self._assert_resources_released(supervisor)
+        await asyncio.sleep(0)
+
+    async def test_final_inline_edit_rejection_keeps_existing_cache_and_retry_state(self) -> None:
+        self.context.bot.edit_message_media.side_effect = BadRequest("synthetic edit rejection")
+        with patch("telegram_share_bot.handlers.prepare.download_media",
+                   AsyncMock(return_value=self.media)):
+            await _prepare_inline_media(
+                self.context, inline_message_id="inline-final-edit", url=self.url,
+                result_id="video:final-edit", user_id=42,
+            )
+        self.context.bot.send_video.assert_awaited_once()
+        self.context.bot.edit_message_media.assert_awaited_once()
+        self.assertIsNotNone(await self.cache.get_preferred_video(self.url))
+        self.assertIn("video:final-edit", _pending_map(self.context))
+        keyboard = self.context.bot.edit_message_text.await_args.kwargs["reply_markup"]
+        self.assertTrue(any(button.callback_data == "retry:video:final-edit"
+                            for row in keyboard.inline_keyboard for button in row))
+        self.assertFalse(self.media.path.exists())
