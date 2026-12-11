@@ -130,7 +130,7 @@ def _resolve_short_link(url: str) -> TikTokPhotoRef | None:
         logger.debug(
             "TikTok short-link resolve failed for %s: %s",
             safe_url_for_log(url),
-            exc,
+            type(exc).__name__,
         )
         resolved = None
 
@@ -223,7 +223,7 @@ def extract_slideshow(
         logger.warning(
             "TikTok slideshow extract failed for %s: %s",
             ref.canonical_url,
-            exc,
+            type(exc).__name__,
         )
         raise DownloadError(strings.DOWNLOAD_EXTRACT_FAILED) from exc
 

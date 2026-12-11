@@ -617,6 +617,6 @@ async def _answer_inline_query(
         )
     except BadRequest as exc:
         if _is_stale_inline_query_error(exc):
-            logger.warning("Ignoring stale inline query: %s", exc.message)
+            logger.warning("Ignoring stale inline query: %s", type(exc).__name__)
             return
         raise

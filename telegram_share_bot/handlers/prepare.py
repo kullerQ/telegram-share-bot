@@ -24,6 +24,7 @@ from telegram_share_bot.media.models import (
     VideoQualityPolicy,
 )
 from telegram_share_bot.media.work import MediaWorkLease
+from telegram_share_bot.platforms.icons import provider_for_log
 from telegram_share_bot.platforms.urls import safe_url_for_log
 from telegram_share_bot.storage.user_settings import (
     UserSharingSettings,
@@ -81,7 +82,7 @@ async def _prepare_inline_media(
     media: DownloadedMedia | None = None
     work_lease: MediaWorkLease | None = None
     keep_pending_for_retry = False
-    trace = _SendTrace(uuid4().hex[:12], "inline", media_format, time_range, user_id)
+    trace = _SendTrace(uuid4().hex[:12], "inline", media_format, time_range, provider_for_log(url))
     trace.event("start")
 
     def register_worker(worker: asyncio.Task[Any]) -> None:

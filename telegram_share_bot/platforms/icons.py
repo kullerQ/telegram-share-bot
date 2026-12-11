@@ -55,20 +55,36 @@ _LOGO_BY_HOST = {
 }
 
 
+def _logo_filename(url: str) -> str | None:
+    try:
+        host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return None
+    for domain, filename in _LOGO_BY_HOST.items():
+        if host == domain or host.endswith(f".{domain}"):
+            return filename
+    return None
+
+
+def provider_for_log(url: str) -> str:
+    """Return a fixed provider label without copying any user-supplied text."""
+    filename = _logo_filename(url)
+    return filename.removesuffix(".png") if filename else "other"
+
+
 def thumbnail_url(url: str, base_url: str | None) -> str | None:
     """Choose a static logo using only the URL host; never fetch remote metadata."""
     if not base_url:
         return None
-    host = (urlsplit(url).hostname or "").lower().rstrip(".")
-    for domain, filename in _LOGO_BY_HOST.items():
-        if host == domain or host.endswith(f".{domain}"):
-            if base_url == "upstream":
-                upstream_name = _UPSTREAM_FILENAME_EXCEPTIONS.get(
-                    filename, f"{filename.removesuffix('.png')}224.png"
-                )
-                return f"{_UPSTREAM_BASE_URL}/{upstream_name}"
-            return f"{base_url.rstrip('/')}/{filename}"
-    return None
+    filename = _logo_filename(url)
+    if filename is None:
+        return None
+    if base_url == "upstream":
+        upstream_name = _UPSTREAM_FILENAME_EXCEPTIONS.get(
+            filename, f"{filename.removesuffix('.png')}224.png"
+        )
+        return f"{_UPSTREAM_BASE_URL}/{upstream_name}"
+    return f"{base_url.rstrip('/')}/{filename}"
 
 
 def video_thumbnail_url(url: str) -> str | None:

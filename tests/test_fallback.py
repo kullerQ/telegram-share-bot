@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 from telegram.constants import ChatType, KeyboardButtonStyle
 from telegram.error import BadRequest, NetworkError
 
@@ -212,7 +213,7 @@ class TestCacheFallback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(context.bot.send_video.await_args.kwargs["video"], "BEST_ID")
         download.assert_not_awaited()
         self.assertTrue(
-            any("user_id=42 route=direct format=video" in line for line in captured.output)
+            any("provider=youtube route=direct format=video" in line for line in captured.output)
         )
         self.assertTrue(
             any("stage=complete" in line and "cache=hit" in line for line in captured.output)
@@ -671,13 +672,15 @@ class TestCacheFallback(unittest.IsolatedAsyncioTestCase):
         }
         self.assertEqual(len(operation_ids), 1)
         self.assertTrue(
-            any("user_id=42 route=inline format=video" in line for line in captured.output)
+            any("provider=youtube route=inline format=video" in line for line in captured.output)
         )
         self.assertTrue(
             any("cache=evicted" in line and "stage=complete" in line for line in captured.output)
         )
         self.assertTrue(any("stage=download" in line for line in captured.output))
         self.assertTrue(any("stage=upload" in line for line in captured.output))
+        self.assertNotIn("user_id=", " ".join(captured.output))
+        self.assertNotIn(url, " ".join(captured.output))
         self.assertNotIn("private inline caption marker", " ".join(captured.output))
         # edit_message_media was called twice (once failed, once succeeded with fresh download)
         self.assertEqual(context.bot.edit_message_media.call_count, 2)
@@ -844,7 +847,10 @@ class TestCacheFallback(unittest.IsolatedAsyncioTestCase):
         )
         fresh_media.path.write_bytes(b"dummy")
 
+        read_error = NetworkError("httpx.ReadError: private marker")
+        read_error.__cause__ = httpx.ReadError("private marker")
         with (
+            self.assertLogs("telegram_share_bot.handlers", level="INFO") as logs,
             patch(
                 "telegram_share_bot.handlers.prepare.get_direct_stream",
                 AsyncMock(return_value=None),
@@ -855,7 +861,7 @@ class TestCacheFallback(unittest.IsolatedAsyncioTestCase):
             ),
             patch(
                 "telegram_share_bot.handlers.prepare._upload_for_file_id",
-                AsyncMock(side_effect=NetworkError("httpx.ReadError: ")),
+                AsyncMock(side_effect=read_error),
             ),
         ):
             await _prepare_inline_media(
@@ -865,6 +871,12 @@ class TestCacheFallback(unittest.IsolatedAsyncioTestCase):
                 result_id="res_net",
             )
 
+        failures = [record for record in logs.records if "stage=failed" in record.getMessage()]
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(failures[0].levelname, "WARNING")
+        self.assertIn("failure=upload_network", failures[0].getMessage())
+        self.assertFalse(failures[0].exc_info)
+        self.assertNotIn("private marker", " ".join(logs.output))
         context.bot.edit_message_media.assert_not_awaited()
         edit_calls = context.bot.edit_message_text.await_args_list
         self.assertTrue(edit_calls)
@@ -873,6 +885,7 @@ class TestCacheFallback(unittest.IsolatedAsyncioTestCase):
 
     async def test_send_media_retries_transient_network_error(self) -> None:
         from telegram_share_bot.handlers import _send_media_to_chat
+        from telegram_share_bot.handlers.trace import _SendTrace
 
         work_dir = Path(self.temp_dir.name) / "work_retry"
         work_dir.mkdir(parents=True, exist_ok=True)
@@ -894,15 +907,21 @@ class TestCacheFallback(unittest.IsolatedAsyncioTestCase):
         )
         context.bot.send_video = AsyncMock(side_effect=[NetworkError("httpx.ReadError: "), ok_msg])
 
-        with patch("telegram_share_bot.handlers.delivery.asyncio.sleep", AsyncMock()):
+        trace = _SendTrace("retry-test", "direct", MediaFormat.VIDEO, None, "youtube")
+        with (
+            patch("telegram_share_bot.handlers.delivery.asyncio.sleep", AsyncMock()),
+            self.assertLogs("telegram_share_bot.handlers", level="INFO") as logs,
+        ):
             result = await _send_media_to_chat(
                 context,
                 chat_id=self.settings.storage_chat_id,
                 media=media,
                 settings=self.settings,
                 force_storage_caption=True,
+                trace=trace,
             )
 
+        self.assertTrue(any("op=retry-test stage=upload attempt=1/" in s for s in logs.output))
         self.assertEqual(result, ok_msg)
         self.assertEqual(context.bot.send_video.await_count, 2)
 

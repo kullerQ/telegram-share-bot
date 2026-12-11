@@ -133,7 +133,9 @@ def is_safe_media_url(url: str, *, https_only: bool = False) -> bool:
             resolve_safe_addresses(hostname_clean)
         return True
     except Exception as exc:
-        logger.warning("URL security check rejected %s: %s", safe_url_for_log(url), exc)
+        logger.warning(
+            "URL security check rejected %s: %s", safe_url_for_log(url), type(exc).__name__
+        )
         return False
 
 

@@ -30,6 +30,7 @@ from telegram_share_bot.media.models import (
 from telegram_share_bot.media.requests import extract_media_request, format_time_range
 from telegram_share_bot.media.security import is_allowed_media_host, is_https_url
 from telegram_share_bot.media.work import MediaWorkLease
+from telegram_share_bot.platforms.icons import provider_for_log
 from telegram_share_bot.platforms.urls import has_url_credentials
 from telegram_share_bot.storage.media_cache import CachedMedia
 from telegram_share_bot.storage.user_settings import CaptionPreference, UserSharingSettings
@@ -389,7 +390,7 @@ async def _run_direct_download(
     preferences: UserSharingSettings | None = None,
     skip_cache: bool = False,
 ) -> None:
-    trace = _SendTrace(uuid4().hex[:12], "direct", media_format, time_range, user_id)
+    trace = _SendTrace(uuid4().hex[:12], "direct", media_format, time_range, provider_for_log(url))
     trace.cache_outcome = "bypass" if skip_cache else "miss"
     trace.event("start")
     cache = _cache(context)

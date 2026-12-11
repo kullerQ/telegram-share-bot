@@ -339,7 +339,9 @@ def _download_youtube_hls_clip(
                     break
                 except DownloadError as exc:
                     last_error = exc
-                    logger.info("Clip HLS video format %s failed: %s", format_id, exc)
+                    logger.info(
+                        "Clip HLS video format %s failed: %s", format_id, type(exc).__name__
+                    )
                     if abort_event is not None and abort_event.is_set():
                         raise
             else:

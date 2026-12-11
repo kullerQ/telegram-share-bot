@@ -25,6 +25,7 @@ from telegram_share_bot.media.requests import (
     extract_media_request,
     format_time_range,
 )
+from telegram_share_bot.platforms.icons import provider_for_log
 from telegram_share_bot.platforms.urls import has_url_credentials, safe_url_for_log
 from telegram_share_bot.storage.user_settings import (
     UserSharingSettings,
@@ -153,9 +154,10 @@ async def chosen_inline_result(update: Update, context: ContextTypes.DEFAULT_TYP
     if denial is not None:
         if denial == strings.INLINE_ALREADY_PREPARING:
             return
-        _SendTrace(uuid4().hex[:12], "inline", media_format, time_range, user_id).event(
-            "denied", failure="rate_limit"
+        trace = _SendTrace(
+            uuid4().hex[:12], "inline", media_format, time_range, provider_for_log(url)
         )
+        trace.event("denied", failure="rate_limit")
         await _edit_inline_text(
             context,
             inline_message_id,

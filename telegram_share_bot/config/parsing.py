@@ -126,9 +126,9 @@ def _update_env_file(env_file: Path, key: str, new_value: str) -> None:
         if not updated:
             new_lines.append(f"{key}={new_value}")
         env_file.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
-        logger.info("Updated %s=%s in %s", key, new_value, env_file.name)
+        logger.info("Updated %s in %s", key, env_file.name)
     except Exception as exc:
-        logger.warning("Could not update %s in %s: %s", key, env_file, exc)
+        logger.warning("Could not update %s in %s: %s", key, env_file, type(exc).__name__)
 
 
 def _handle_invalid_param(
@@ -139,7 +139,7 @@ def _handle_invalid_param(
     env_file: Path = _ENV_PATH,
 ) -> T:
     msg = f"Invalid configuration for {param_name}='{raw_value}': {reason}"
-    logger.warning(msg)
+    logger.warning("Invalid configuration for %s", param_name)
 
     # In a non-interactive environment (CI, Docker, background service), fail fast.
     if not (sys.stdin and sys.stdin.isatty()):
@@ -157,7 +157,7 @@ def _handle_invalid_param(
         raise RuntimeError(f"Configuration setup aborted for {param_name}.") from exc
 
     if choice in ("y", "yes"):
-        logger.info("Resetting %s to default value: %s", param_name, default_value)
+        logger.info("Resetting %s to its default value", param_name)
         _update_env_file(env_file, param_name, str(default_value).lower())
         return default_value
 

@@ -88,5 +88,7 @@ def try_tiktok_slideshow(
         raise
     except Exception as exc:
         _cleanup_dir(work_dir)
-        logger.warning("Slideshow path failed for %s: %s", safe_url_for_log(url), exc)
+        logger.warning(
+            "Slideshow path failed for %s: %s", safe_url_for_log(url), type(exc).__name__
+        )
         raise DownloadError(strings.DOWNLOAD_FAILED_GENERIC) from exc

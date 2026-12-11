@@ -421,7 +421,7 @@ async def _upload_direct_url_for_file_id(
                     message_id=sent_msg.message_id,
                 )
             except TelegramError:
-                logger.debug("Could not delete storage message %s", sent_msg.message_id)
+                logger.debug("Could not delete storage message")
         return file_id, stream.title, result_kind
     except TelegramError:
         return None
@@ -452,7 +452,7 @@ async def _upload_for_file_id(
                 message_id=message.message_id,
             )
         except TelegramError:
-            logger.debug("Could not delete storage message %s", message.message_id)
+            logger.debug("Could not delete storage message")
     return file_id, media.title, result_kind, media.height
 
 
@@ -564,7 +564,9 @@ async def _send_media_to_chat(
                 break
             delay = _UPLOAD_RETRY_BASE_DELAY_SECONDS * attempt
             logger.info(
-                "Telegram upload retry attempt=%s/%s delay_s=%.1f category=network",
+                "Telegram upload retry op=%s stage=upload attempt=%s/%s delay_s=%.1f "
+                "category=network",
+                trace.operation_id if trace else "-",
                 attempt,
                 _UPLOAD_MAX_ATTEMPTS,
                 delay,
