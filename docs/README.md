@@ -140,7 +140,7 @@ The post view includes the author, text, available counts, UTC timestamp and up 
 
 Open `/settings` → **𝕏 Post settings** for Dark or Light and Original, Translated or Both. Tap **Language** to choose a target, or **More languages** for the second page. Reset restores Dark and Translated with English. Missing translations fall back to the original.
 
-Rendering and numbered photos use the third-party FxEmbed service. The bot requests the public post ID and, when needed, the target language. It downloads media from X CDN hosts. It checks metadata before reusing a rendered Telegram file so visible changes can refresh the result. Private or unavailable posts cannot be rendered. Local installations need `pango-view`, Noto fonts and FFmpeg. The Docker image includes them.
+Rendering and numbered photos use the third-party FxEmbed service. For Video and Audio, the bot also checks FxEmbed when yt-dlp reports a missing X video. A numbered link keeps its original attachment position, including photos. The bot checks public metadata and downloads only direct MP4s from the X video CDN. Access errors do not trigger this fallback. The bot requests the public post ID and, when needed, the target language. It downloads media from X CDN hosts. It checks metadata before reusing a rendered Telegram file so visible changes can refresh the result. Private or unavailable posts cannot be rendered. Local installations need `pango-view`, Noto fonts and FFmpeg. The Docker image includes them.
 
 ### Format and quality
 

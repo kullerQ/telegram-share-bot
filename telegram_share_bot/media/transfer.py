@@ -76,6 +76,7 @@ from telegram_share_bot.media.security import (
 )
 from telegram_share_bot.media.tiktok_delivery import try_tiktok_slideshow
 from telegram_share_bot.media.transcode import _convert_audio_for_telegram, _optimize_video_file
+from telegram_share_bot.media.x_fallback import download_x_media, missing_video
 from telegram_share_bot.platforms.urls import is_youtube_url, safe_url_for_log
 
 logger = logging.getLogger(__name__)
@@ -202,7 +203,27 @@ def _download_sync(
                 # Probe metadata first so live streams abort before any media bytes land.
                 # Reuse extract_info from get_direct_stream when still warm.
                 metadata_started_at = time.monotonic()
-                extracted, from_cache = _extract_info_cached(ydl, url)
+                try:
+                    extracted, from_cache = _extract_info_cached(ydl, url)
+                except yt_dlp.utils.DownloadError as exc:
+                    if (
+                        is_clip
+                        or media_format not in {MediaFormat.VIDEO, MediaFormat.AUDIO}
+                        or not missing_video(url, exc)
+                    ):
+                        raise
+                    return download_x_media(
+                        url,
+                        work_dir,
+                        media_format=media_format,
+                        quality=quality_policy,
+                        max_file_bytes=max_file_bytes,
+                        source_limit=source_limit,
+                        max_duration=max_media_duration_seconds,
+                        deadline=deadline,
+                        abort=abort_event,
+                        on_optimizing=on_optimizing,
+                    )
                 info = _pick_info(extracted)
                 record(
                     f"yt-dlp metadata: {time.monotonic() - metadata_started_at:.2f}s, "
