@@ -260,12 +260,17 @@ async def retry_inline_callback(update: Update, context: ContextTypes.DEFAULT_TY
             if time_range is not None
             else strings.INLINE_PENDING_MESSAGE.format(url=display_url)
         )
-        await _edit_inline_text(
+        available = await _edit_inline_text(
             context,
             inline_message_id,
             pending_message,
             reply_markup=_cancel_keyboard(retry_result_id),
         )
+        if not available:
+            _pending_map(context).pop(retry_result_id, None)
+            _pending_map(context).pop(result_id, None)
+            await _finalize_inline_request(context, inline_message_id, active)
+            return
         if active.cancelled:
             _pending_map(context).pop(retry_result_id, None)
             _pending_map(context).pop(result_id, None)

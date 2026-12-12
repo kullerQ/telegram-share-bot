@@ -9,6 +9,7 @@ import time
 from typing import Any
 from uuid import uuid4
 
+from telegram import InlineKeyboardMarkup
 from telegram.error import BadRequest, NetworkError, TelegramError, TimedOut
 from telegram.ext import ContextTypes
 
@@ -33,6 +34,7 @@ from telegram_share_bot.storage.user_settings import (
 from .delivery import (
     _cancel_keyboard,
     _edit_inline_text,
+    _inline_message_missing,
     _input_media,
     _retry_keyboard,
     _upload_direct_url_for_file_id,
@@ -85,6 +87,14 @@ async def _prepare_inline_media(
     trace = _SendTrace(uuid4().hex[:12], "inline", media_format, time_range, provider_for_log(url))
     trace.event("start")
 
+    missing = False
+
+    async def edit_status(text: str, reply_markup: InlineKeyboardMarkup) -> None:
+        nonlocal missing
+        if not missing:
+            if not await _edit_inline_text(context, inline_message_id, text, reply_markup):
+                missing = True
+
     def register_worker(worker: asyncio.Task[Any]) -> None:
         if active_request is not None:
             active_request.lease.track_worker(context, worker)
@@ -105,9 +115,7 @@ async def _prepare_inline_media(
             preferences=preferences,
             owner_user_id=user_id,
         )
-        await _edit_inline_text(
-            context,
-            inline_message_id,
+        await edit_status(
             strings.INLINE_CHOSEN_CACHED_SEND_FAILED,
             reply_markup=_retry_keyboard(result_id, time_range, media_format),
         )
@@ -146,6 +154,9 @@ async def _prepare_inline_media(
                 trace.event("complete")
                 return
             except BadRequest as exc:
+                if _inline_message_missing(exc):
+                    missing = True
+                    return
                 if not is_invalid_cached_file_id_error(exc):
                     await keep_cached_entry_and_offer_retry("bad_request")
                     return
@@ -196,12 +207,12 @@ async def _prepare_inline_media(
                 )
                 if inline_message_id in _cancelled_set(context):
                     return
-                await _edit_inline_text(
-                    context,
-                    inline_message_id,
+                await edit_status(
                     strings.INLINE_UPLOADING.format(url=display_url),
                     reply_markup=_cancel_keyboard(result_id),
                 )
+                if missing:
+                    return
                 file_id_info = await _upload_direct_url_for_file_id(
                     context, settings, direct_stream
                 )
@@ -236,12 +247,12 @@ async def _prepare_inline_media(
                     return
                 trace.event("direct_url_fallback", failure="telegram_fetch")
 
-        await _edit_inline_text(
-            context,
-            inline_message_id,
+        await edit_status(
             strings.INLINE_DOWNLOADING.format(url=display_url),
             reply_markup=_cancel_keyboard(result_id),
         )
+        if missing:
+            return
         loop = asyncio.get_running_loop()
 
         def show_optimization_status(
@@ -251,9 +262,7 @@ async def _prepare_inline_media(
                 "audio_analysis" if message == strings.CHECKING_AUDIO_VOLUME else "optimization"
             )
             future = asyncio.run_coroutine_threadsafe(
-                _edit_inline_text(
-                    context,
-                    inline_message_id,
+                edit_status(
                     message,
                     reply_markup=_cancel_keyboard(result_id),
                 ),
@@ -289,12 +298,12 @@ async def _prepare_inline_media(
         trace.event("download", stage_started_at=download_started_at)
         if inline_message_id in _cancelled_set(context):
             return
-        await _edit_inline_text(
-            context,
-            inline_message_id,
+        await edit_status(
             strings.INLINE_UPLOADING.format(url=display_url),
             reply_markup=_cancel_keyboard(result_id),
         )
+        if missing:
+            return
         upload_started_at = time.monotonic()
         try:
             file_id, title, kind, video_height = await _upload_for_file_id(
@@ -302,8 +311,8 @@ async def _prepare_inline_media(
             )
         except BadRequest:
             trace.event("failed", failure="upload_rejected", level=logging.WARNING)
-            await _edit_inline_text(
-                context, inline_message_id, strings.INLINE_CHOSEN_UPLOAD_REJECTED,
+            await edit_status(
+                strings.INLINE_CHOSEN_UPLOAD_REJECTED,
                 reply_markup=_EMPTY_KEYBOARD,
             )
             return
@@ -357,9 +366,7 @@ async def _prepare_inline_media(
                 preferences=preferences,
                 owner_user_id=user_id,
             )
-        await _edit_inline_text(
-            context,
-            inline_message_id,
+        await edit_status(
             str(exc) or strings.INLINE_CHOSEN_DOWNLOAD_FAILED,
             reply_markup=(
                 _retry_keyboard(result_id, time_range, media_format)
@@ -367,8 +374,14 @@ async def _prepare_inline_media(
                 else _EMPTY_KEYBOARD
             ),
         )
-    except (NetworkError, TimedOut):
+    except (NetworkError, TimedOut) as exc:
         if inline_message_id in _cancelled_set(context):
+            return
+        if isinstance(exc, BadRequest):
+            if _inline_message_missing(exc):
+                missing = True
+                return
+            await keep_cached_entry_and_offer_retry("bad_request")
             return
         trace.event("failed", failure="upload_network", level=logging.WARNING)
         keep_pending_for_retry = True
@@ -383,9 +396,7 @@ async def _prepare_inline_media(
             preferences=preferences,
             owner_user_id=user_id,
         )
-        await _edit_inline_text(
-            context,
-            inline_message_id,
+        await edit_status(
             strings.INLINE_CHOSEN_UPLOAD_FAILED,
             reply_markup=_retry_keyboard(result_id, time_range, media_format),
         )
@@ -393,14 +404,14 @@ async def _prepare_inline_media(
         if inline_message_id in _cancelled_set(context):
             return
         trace.event("failed", failure="unexpected", level=logging.ERROR, exc_info=True)
-        await _edit_inline_text(
-            context,
-            inline_message_id,
+        await edit_status(
             strings.INLINE_CHOSEN_PREPARE_FAILED,
             reply_markup=_EMPTY_KEYBOARD,
         )
     finally:
-        if not keep_pending_for_retry:
+        if missing:
+            trace.event("stopped", failure="inline_message_unavailable")
+        if missing or not keep_pending_for_retry:
             _pending_map(context).pop(result_id, None)
         if media is not None:
             try:

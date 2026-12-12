@@ -257,12 +257,25 @@ def _pending_media_article(
     )
 
 
+def _inline_message_missing(error: BadRequest) -> bool:
+    return error.message.casefold().strip() in {
+        "message to edit not found",
+        "message not found",
+        "message can't be edited",
+        "message can not be edited",
+        "message cannot be edited",
+        "message_id_invalid",
+        "inline_message_id_invalid",
+    }
+
+
 async def _edit_inline_text(
     context: ContextTypes.DEFAULT_TYPE,
     inline_message_id: str,
     text: str,
     reply_markup: InlineKeyboardMarkup | None = None,
-) -> None:
+) -> bool:
+    """Return False only when Telegram confirms the target is unavailable."""
     try:
         await context.bot.edit_message_text(
             text=text[:4096],
@@ -270,10 +283,13 @@ async def _edit_inline_text(
             reply_markup=reply_markup if reply_markup is not None else _EMPTY_KEYBOARD,
         )
     except BadRequest as exc:
+        if _inline_message_missing(exc):
+            return False
         if "message is not modified" not in str(exc).lower():
             logger.warning("Could not edit inline status category=bad_request")
     except TelegramError:
         logger.warning("Could not edit inline status category=telegram_error")
+    return True
 
 
 def _require_video_geometry(width: int | None, height: int | None) -> tuple[int, int]:
