@@ -6,7 +6,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from telegram_share_bot.admin import Panel, Session, owners
+from telegram import Message
+
+from telegram_share_bot.admin import Panel, Session, formatted, owners
 from telegram_share_bot.monitoring import Event, History
 
 
@@ -70,6 +72,46 @@ class AdminTests(unittest.IsolatedAsyncioTestCase):
         s.expires = 0
         await self.panel.callback(self.update, self.context)
         self.bot.edit_message_text.assert_awaited_once()
+
+    async def test_live_overview_stops_refresh_and_preserves_copy_when_paused(self):
+        await self.panel.open(self.update, self.context)
+        s = self.panel.sessions[42]
+        self.q.message = MagicMock(spec=Message, message_id=99, text="Live activity")
+        self.q.edit_message_reply_markup = AsyncMock()
+        for key in ["live", "pause", "live", "home"]:
+            self.q.data = f"adm:{s.token}:{key}"
+            await self.panel.callback(self.update, self.context)
+            if key in {"live", "pause"}:
+                method = (
+                    self.q.edit_message_reply_markup
+                    if key == "pause"
+                    else self.bot.edit_message_text
+                )
+                buttons = method.await_args.kwargs["reply_markup"].inline_keyboard
+                self.assertIn("← Overview", [b.text for row in buttons for b in row])
+                self.assertTrue(any(b.copy_text for row in buttons for b in row))
+        self.assertIsNone(s.live)
+        self.assertIn("Share Bot", self.bot.edit_message_text.await_args.kwargs["text"])
+
+    async def test_long_report_exports_only_displayed_text_to_owner(self):
+        await self.panel.open(self.update, self.context)
+        s = self.panel.sessions[42]
+        report = "x" * 256 + "<a>&"
+        self.assertEqual(
+            s.keyboard([], report[:256]).inline_keyboard[0][0].copy_text.text, report[:256]
+        )
+        self.q.data = s.keyboard([], report).inline_keyboard[0][0].callback_data
+        self.q.message = MagicMock(spec=Message, message_id=99, text=report)
+        self.update.effective_user.id = 43
+        await self.panel.callback(self.update, self.context)
+        self.bot.send_message.assert_awaited_once()
+        self.update.effective_user.id = 42
+        await self.panel.callback(self.update, self.context)
+        sent = self.bot.send_message.await_args.kwargs
+        self.assertEqual(sent["chat_id"], 42)
+        self.assertEqual(sent["text"], "<pre>" + "x" * 256 + "&lt;a&gt;&amp;</pre>")
+        self.assertFalse(sent["protect_content"])
+        self.assertIn("<pre>&lt;test&gt;</pre>", formatted("warnings:0", "UTC\n\n<test>"))
 
     def test_pages_use_only_safe_history(self):
         s = Session()

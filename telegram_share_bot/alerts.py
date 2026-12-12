@@ -13,9 +13,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
+from telegram import InlineKeyboardMarkup
 from telegram.error import TelegramError
 
-from telegram_share_bot.admin import Panel
+from telegram_share_bot.admin import Panel, code_block, copy_button
 from telegram_share_bot.log_archive import positive
 from telegram_share_bot.monitoring import DAY, ERRORS, Event
 
@@ -160,7 +161,19 @@ class Alerts:
                 async with asyncio.timeout(10):
                     await bot.send_message(
                         chat_id=user,
-                        text="\n\n".join(messages)[:4000],
+                        text=code_block("\n\n".join(messages)[:4000]),
+                        parse_mode="HTML",
+                        reply_markup=InlineKeyboardMarkup(
+                            [
+                                [
+                                    copy_button(
+                                        item, "Copy" if len(messages) == 1 else f"Copy alert {i}"
+                                    )
+                                ]
+                                for i, item in enumerate(messages, 1)
+                                if len(item) <= 256
+                            ]
+                        ),
                         protect_content=True,
                         disable_web_page_preview=True,
                     )
