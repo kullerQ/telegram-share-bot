@@ -33,6 +33,8 @@ class ArchiveHandler(logging.handlers.RotatingFileHandler):
         if self.archive.is_symlink() or self.active.is_symlink():
             raise OSError("Unsafe log destination")
         self.archive.mkdir(exist_ok=True)
+        if not self.active.exists():
+            self.active.touch()
         self.days = positive("LOG_RETENTION_DAYS", 30)
         self.total = positive("LOG_MAX_TOTAL_MB", 100) * 1024**2
         self.compress = os.getenv("LOG_COMPRESS", "true").lower() != "false"
