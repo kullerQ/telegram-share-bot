@@ -295,6 +295,7 @@ class TestInlineClipChoice(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(results[0].id.startswith("clip-video:"))
         self.assertTrue(results[2].id.startswith("full-video:"))
         self.assertIn("end", results[0].title.lower())
+        self.assertEqual(results[0].description, "YouTube · Auto quality")
 
     async def test_youtube_caption_without_range_offers_video_and_audio(self) -> None:
         context = self._context()
@@ -334,7 +335,17 @@ class TestInlineClipChoice(unittest.IsolatedAsyncioTestCase):
         results = query.answer.await_args.kwargs["results"]
         self.assertTrue(results[0].id.startswith("audio:"))
         self.assertTrue(results[1].id.startswith("video:"))
-        self.assertIn("Best", results[1].description)
+        self.assertEqual(results[1].description, "YouTube · Best quality")
+
+        await store.set_quality(1, VideoQualityPolicy.BALANCED)
+        query.query += " 0:10-0:40"
+        await inline_query(update, context)
+        results = query.answer.await_args.kwargs["results"]
+        self.assertEqual(
+            [result.id.split(":")[0] for result in results],
+            ["clip-audio", "clip-video", "full-audio", "full-video"],
+        )
+        self.assertEqual(results[1].description, "YouTube · 0:30 · Balanced quality")
 
     async def test_tiktok_range_token_offers_video_and_audio(self) -> None:
         context = self._context()

@@ -15,6 +15,7 @@ from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 import httpx
 from yt_dlp.jsinterp import js_number_to_string
 
+from telegram_share_bot.media import x_source
 from telegram_share_bot.media.models import DownloadError
 from telegram_share_bot.media.network import GuardedAsyncHTTPTransport
 from telegram_share_bot.media.work import MediaWorkSupervisor
@@ -49,17 +50,16 @@ class Preview:
 class _ImageMetaParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
-        self.image_url: str | None = None
+        self.images: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag != "meta" or self.image_url is not None:
+        if tag != "meta":
             return
         values = dict(attrs)
         key = values.get("property") or values.get("name")
         if key in {"og:image", "og:image:url", "twitter:image", "twitter:image:src"}:
-            self.image_url = values.get("content")
-
-
+            if content := values.get("content"):
+                self.images.append(content)
 
 
 def _matches_host(host: str, domain: str) -> bool:
@@ -85,7 +85,11 @@ def _trusted_image_url(url: object, platform: str) -> str | None:
     if not isinstance(url, str):
         return None
     parsed = urlsplit(url)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None:
+        return None
+    if parsed.port not in (443, None):
+        return None
+    if platform == "x" and parsed.path.startswith(("/profile_images/", "/profile_banners/")):
         return None
     host = parsed.hostname.lower().rstrip(".")
     cdns = {
@@ -187,20 +191,10 @@ async def _lookup_page_image(url: str, platform: str, client: httpx.AsyncClient)
             if b"</head>" in body or len(body) >= _MAX_HTML_BYTES:
                 break
         parser.feed(body.decode("utf-8", "ignore"))
-    image_url = _trusted_image_url(parser.image_url, platform)
-    if image_url is not None and platform == "x":
-        parts = urlsplit(image_url)
-        if parts.hostname == "pbs.twimg.com":
-            image_url = urlunsplit(
-                (
-                    parts.scheme,
-                    parts.netloc,
-                    parts.path,
-                    urlencode({"format": "jpg", "name": "small"}),
-                    "",
-                )
-            )
-    return Preview(image_url) if image_url else None
+    for candidate in parser.images:
+        if image_url := _trusted_image_url(candidate, platform):
+            return Preview(image_url)
+    return None
 
 
 def _x_syndication_token(status_id: str) -> str:
@@ -232,17 +226,6 @@ def _x_preview_from_payload(data: object) -> Preview | None:
             )
             if image_url is None:
                 continue
-            parts = urlsplit(image_url)
-            if parts.hostname == "pbs.twimg.com":
-                image_url = urlunsplit(
-                    (
-                        parts.scheme,
-                        parts.netloc,
-                        parts.path,
-                        urlencode({"format": "jpg", "name": "small"}),
-                        "",
-                    )
-                )
             sizes = item.get("sizes")
             medium = sizes.get("medium") if isinstance(sizes, dict) else None
             width = medium.get("w") if isinstance(medium, dict) else None
@@ -275,6 +258,65 @@ async def _lookup_x_syndication(url: str, client: httpx.AsyncClient) -> Preview 
         return _x_preview_from_payload(json.loads(body))
     except (httpx.HTTPError, ValueError, TypeError, OverflowError):
         return None
+
+
+async def _image_available(client: httpx.AsyncClient, url: str) -> bool:
+    """Check the start of the response without downloading the whole image."""
+    try:
+        async with client.stream("GET", url, follow_redirects=False) as response:
+            if response.status_code != 200:
+                return False
+            if not response.headers.get("content-type", "").lower().startswith("image/"):
+                return False
+            async for chunk in response.aiter_bytes(chunk_size=12):
+                signatures = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a")
+                return chunk.startswith(signatures) or (
+                    chunk.startswith(b"RIFF") and chunk[8:12] == b"WEBP"
+                )
+    except (httpx.HTTPError, httpx.InvalidURL):
+        return False
+    return False
+
+
+async def _verified_preview(
+    candidate: Preview | None, client: httpx.AsyncClient, checked: set[str]
+) -> Preview | None:
+    if candidate is None:
+        return None
+    parts = urlsplit(candidate.url)
+    urls = [candidate.url]
+    if parts.hostname == "pbs.twimg.com" and parts.path.startswith(
+        ("/media/", "/ext_tw_video_thumb/", "/amplify_video_thumb/", "/tweet_video_thumb/")
+    ):
+        query = urlencode({"format": "jpg", "name": "small"})
+        urls.insert(0, urlunsplit(parts._replace(query=query, fragment="")))
+    for url in urls:
+        if url in checked:
+            continue
+        checked.add(url)
+        if await _image_available(client, url):
+            return Preview(url, candidate.width, candidate.height)
+    return None
+
+
+async def _lookup_x(url: str, client: httpx.AsyncClient) -> Preview | None:
+    checked: set[str] = set()
+    candidate = await _lookup_x_syndication(url, client)
+    if result := await _verified_preview(candidate, client, checked):
+        return result
+    try:
+        candidate = await _lookup_page_image(url, "x", client)
+    except (httpx.HTTPError, ValueError):
+        candidate = None
+    if result := await _verified_preview(candidate, client, checked):
+        return result
+    status = _X_STATUS_RE.match(urlsplit(url).path)
+    if status is None:
+        return None
+    image = await x_source.thumbnail_candidate(client, status.group(2), _MAX_JSON_BYTES)
+    if image_url := _trusted_image_url(image, "x"):
+        return await _verified_preview(Preview(image_url), client, checked)
+    return None
 
 
 async def _lookup_reddit(url: str, client: httpx.AsyncClient) -> Preview | None:
@@ -431,16 +473,16 @@ class PreviewResolver:
 
         try:
             async with asyncio.timeout(lookup_timeout):
-                if platform == "tiktok":
-                    preview = await _lookup_tiktok_media(target, client, self._photo_work)
-                elif platform == "reddit":
-                    preview = await _lookup_reddit(target, client)
-                elif platform == "x":
-                    preview = await _lookup_x_syndication(target, client)
-                    if preview is None:
-                        preview = await _lookup_page_image(target, platform, client)
+                if platform == "x":
+                    preview = await _lookup_x(target, client)
                 else:
-                    preview = await _lookup_page_image(target, platform, client)
+                    if platform == "tiktok":
+                        candidate = await _lookup_tiktok_media(target, client, self._photo_work)
+                    elif platform == "reddit":
+                        candidate = await _lookup_reddit(target, client)
+                    else:
+                        candidate = await _lookup_page_image(target, platform, client)
+                    preview = await _verified_preview(candidate, client, set())
         except (
             TimeoutError,
             httpx.HTTPError,

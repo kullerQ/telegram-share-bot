@@ -113,7 +113,9 @@ def parse_post(data: dict[str, Any], language: str) -> Post:
     )
 
 
-async def _lookup(c: httpx.AsyncClient, post_id: str, language: str) -> dict[str, Any]:
+async def _lookup(
+    c: httpx.AsyncClient, post_id: str, language: str, *, max_bytes: int = 2_000_000
+) -> dict[str, Any]:
     url = "https://api.fxtwitter.com/2/status/" + post_id
     async with c.stream("GET", url, params={"lang": language} if language else {}) as response:
         if response.status_code == 404:
@@ -122,13 +124,25 @@ async def _lookup(c: httpx.AsyncClient, post_id: str, language: str) -> dict[str
         response.raise_for_status()
         payload = bytearray()
         async for part in response.aiter_bytes():
-            if len(payload) + len(part) > 2_000_000:
+            if len(payload) + len(part) > max_bytes:
                 raise DownloadError(UNAVAILABLE)
             payload.extend(part)
     data = json.loads(payload)["status"]
     if not isinstance(data, dict) or str(data.get("id")) != post_id:
         raise DownloadError(UNAVAILABLE)
     return data
+
+
+async def thumbnail_candidate(c: httpx.AsyncClient, post_id: str, max_bytes: int) -> str | None:
+    """Return a public attachment candidate for the preview resolver to validate."""
+    data = await _lookup(c, post_id, "", max_bytes=max_bytes)
+    if data.get("type") != "status" or (data.get("author") or {}).get("protected"):
+        return None
+    for item in (data.get("media") or {}).get("all") or []:
+        image = item.get("url") if item.get("type") == "photo" else item.get("thumbnail_url")
+        if isinstance(image, str) and image:
+            return image
+    return None
 
 
 async def snapshot(url: str, fmt: MediaFormat, p: UserSharingSettings) -> Snapshot:
