@@ -228,7 +228,7 @@ class TestVideoDeliveryGeometry(unittest.IsolatedAsyncioTestCase):
 
     async def test_metadata_log_contains_operation_and_safe_dimensions(self) -> None:
         trace = _SendTrace("op-test", "direct", MediaFormat.VIDEO, None, "youtube")
-        with self.assertLogs("telegram_share_bot.handlers", level="INFO") as logs:
+        with self.assertLogs("telegram_share_bot.handlers", level="DEBUG") as logs:
             await _send_media_to_chat(self.context, 1, self.media, self.settings, trace=trace)
         text = "\n".join(logs.output)
         self.assertIn("op=op-test", text)

@@ -289,7 +289,7 @@ def build_slideshow_video(
 
         size = output_path.stat().st_size
         if size > max_file_bytes:
-            logger.info(
+            logger.debug(
                 "Slideshow source output %s bytes exceeds bounded source limit",
                 size,
             )

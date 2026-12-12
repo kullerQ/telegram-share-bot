@@ -90,7 +90,7 @@ def _run_bounded_clip_ffmpeg(
             ):
                 projected = _projected_transfer_seconds(elapsed, output_size, expected_bytes)
                 if projected is not None:
-                    logger.info(
+                    logger.debug(
                         "Clip video transfer estimate: format=%s projected=%.1fs target=%ds",
                         format_id,
                         projected,
@@ -346,7 +346,7 @@ def _optimize_video_file(
     probe = _probe_video_file(path, deadline)
     source_size = path.stat().st_size
     if source_size <= max_file_bytes and probe.compatible and path.suffix.lower() == ".mp4":
-        logger.info(
+        logger.debug(
             "Video verified for Telegram: bytes=%d quality=%dx%d codec=%s",
             source_size,
             probe.width,
@@ -364,7 +364,7 @@ def _optimize_video_file(
     video_rate = int(max_file_bytes * 8 * 0.94 / probe.duration) - audio_rate
     if video_rate <= 0:
         raise DownloadError(strings.DOWNLOAD_FIT_FFMPEG_FAILED)
-    logger.info(
+    logger.debug(
         "Optimizing video for Telegram: source_bytes=%d limit_bytes=%d "
         "quality=%dx%d source_codec=%s target_video_bps=%d",
         source_size,
@@ -443,7 +443,7 @@ def _optimize_video_file(
         if not output_probe.compatible or (probe.audio_codec and not output_probe.audio_codec):
             raise DownloadError(strings.DOWNLOAD_FIT_FFMPEG_FAILED)
         output_size = output.stat().st_size
-        logger.info(
+        logger.debug(
             "Video optimization attempt %d: output_bytes=%d limit_bytes=%d quality=%dx%d",
             index,
             output_size,

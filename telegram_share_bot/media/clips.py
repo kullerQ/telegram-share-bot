@@ -294,7 +294,7 @@ def _download_youtube_hls_clip(
             for index, item in enumerate(videos):
                 video_path.unlink(missing_ok=True)
                 format_id = str(item.get("format_id") or "unknown")
-                logger.info(
+                logger.debug(
                     "Clip HLS video transfer started: format=%s quality=%s",
                     format_id,
                     _video_quality_label(item),
@@ -331,7 +331,7 @@ def _download_youtube_hls_clip(
                             max_estimated_download_seconds if can_step_down else 0
                         ),
                     )
-                    logger.info(
+                    logger.debug(
                         "Clip HLS video ready: format=%s bytes=%d",
                         format_id,
                         video_path.stat().st_size,
@@ -339,7 +339,7 @@ def _download_youtube_hls_clip(
                     break
                 except DownloadError as exc:
                     last_error = exc
-                    logger.info(
+                    logger.debug(
                         "Clip HLS video format %s failed: %s", format_id, type(exc).__name__
                     )
                     if abort_event is not None and abort_event.is_set():
@@ -349,7 +349,7 @@ def _download_youtube_hls_clip(
 
         audio_path = hls_dir / "audio.m4a"
         audio_id = str(audio.get("format_id") or "unknown")
-        logger.info("Clip HLS audio transfer started: format=%s", audio_id)
+        logger.debug("Clip HLS audio transfer started: format=%s", audio_id)
         try:
             _download_hls_clip_stream(
                 audio,
@@ -370,7 +370,7 @@ def _download_youtube_hls_clip(
             ):
                 return None  # Let yt-dlp try another encoding or soundtrack.
             raise
-        logger.info(
+        logger.debug(
             "Clip HLS audio ready: format=%s bytes=%d",
             audio_id,
             audio_path.stat().st_size,
@@ -429,7 +429,7 @@ def _download_youtube_hls_clip(
         )
         selected = work_dir / "selected.mp4"
         prepared_video.path.replace(selected)
-        logger.info(
+        logger.debug(
             "Clip HLS video and audio merged in %.1fs: bytes=%d",
             time.monotonic() - started_at,
             selected.stat().st_size,

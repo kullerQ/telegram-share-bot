@@ -600,7 +600,7 @@ async def _send_media_to_chat(
             if attempt >= _UPLOAD_MAX_ATTEMPTS:
                 break
             delay = _UPLOAD_RETRY_BASE_DELAY_SECONDS * attempt
-            logger.info(
+            logger.warning(
                 "Telegram upload retry op=%s stage=upload attempt=%s/%s delay_s=%.1f "
                 "category=network",
                 trace.operation_id if trace else "-",

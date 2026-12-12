@@ -642,6 +642,7 @@ async def _run_direct_download(
             work_lease=work_lease,
             on_worker_registered=register_worker,
         )
+        trace.describe(media)
         trace.event("download", stage_started_at=download_started_at)
         await _edit_direct_progress(status_message, strings.DIRECT_UPLOADING)
         upload_started_at = time.monotonic()
@@ -676,6 +677,9 @@ async def _run_direct_download(
         )
         await _remove_completed_direct_status(status_message)
         trace.event("complete")
+    except asyncio.CancelledError:
+        trace.event("cancelled")
+        raise
     except DownloadError as exc:
         trace.event("failed", failure=_download_failure_category(exc), level=logging.WARNING)
         await _edit_direct_status(status_message, str(exc) or strings.DIRECT_DOWNLOAD_FAILED)

@@ -459,7 +459,7 @@ class PreviewResolver:
             )
         else:
             elapsed = time.monotonic() - started
-            logger.info(
+            logger.debug(
                 "Inline preview lookup for %s (%s): %s in %.2fs",
                 safe_url_for_log(url),
                 platform,
