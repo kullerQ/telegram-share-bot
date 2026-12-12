@@ -13,6 +13,7 @@ class MediaKind(str, Enum):
     VIDEO = "video"
     ANIMATION = "animation"
     AUDIO = "audio"
+    PHOTO = "photo"
     DOCUMENT = "document"
     # Old X video cache entries did not distinguish animated GIFs from videos.
     LEGACY_VIDEO = "legacy_video"
@@ -21,6 +22,8 @@ class MediaKind(str, Enum):
 class MediaFormat(str, Enum):
     """The requested output form, independent of the resulting file type."""
 
+    POST = "post"
+    PHOTO = "photo"
     VIDEO = "video"
     AUDIO = "audio"
 

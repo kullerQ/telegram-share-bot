@@ -16,6 +16,7 @@ from telegram import (
     InputMediaAnimation,
     InputMediaAudio,
     InputMediaDocument,
+    InputMediaPhoto,
     InputMediaVideo,
     InputTextMessageContent,
     Message,
@@ -200,8 +201,8 @@ def _pending_media_article(
     force_full_title: bool = False,
 ) -> InlineQueryResultArticle:
     display_url = safe_url_for_log(url)
-    platform, media_type = _inline_source_details(url, cached)
-    media_type = "audio" if media_format is MediaFormat.AUDIO else "video"
+    platform, _ = _inline_source_details(url, cached)
+    media_type = media_format.value
     details = [platform, media_type.capitalize()]
     if media_format is MediaFormat.VIDEO:
         details.append(
@@ -236,6 +237,12 @@ def _pending_media_article(
             else strings.INLINE_PENDING_VIDEO_TITLE
         )
         message_text = strings.INLINE_PENDING_MESSAGE.format(url=display_url)
+    if media_format is MediaFormat.POST:
+        title = "\U0001d54f Post"
+        details = ["Render post with text and media"]
+    elif media_format is MediaFormat.PHOTO:
+        title = "Photo"
+        details = ["X", "Original photo"]
     details.append("Cached" if cached is not None else "Download")
     thumbnail_url = preview.url if preview else platform_icons.thumbnail_url(url, logo_base_url)
     if preview:
@@ -352,7 +359,11 @@ def _input_media(
     caption: _RenderedCaption,
     width: int | None = None,
     height: int | None = None,
-) -> InputMediaAnimation | InputMediaVideo | InputMediaAudio | InputMediaDocument:
+) -> InputMediaAnimation | InputMediaVideo | InputMediaAudio | InputMediaDocument | InputMediaPhoto:
+    if kind is MediaKind.PHOTO:
+        return InputMediaPhoto(
+            media=file_id, caption=caption.text, caption_entities=caption.entities or None
+        )
     # Text stays literal; only the media title gets a link entity.
     if kind in (MediaKind.VIDEO, MediaKind.ANIMATION):
         width, height = _require_video_geometry(width, height)
@@ -515,6 +526,16 @@ async def _send_media_to_chat(
         try:
             with path.open("rb") as file_obj:
                 upload = InputFile(file_obj, filename=path.name)
+                if media.kind is MediaKind.PHOTO:
+                    return await context.bot.send_photo(
+                        chat_id=chat_id,
+                        photo=upload,
+                        caption=caption.text,
+                        caption_entities=caption.entities or None,
+                        disable_notification=True,
+                        read_timeout=timeout,
+                        write_timeout=timeout,
+                    )
                 if media.kind is MediaKind.ANIMATION:
                     message = await context.bot.send_animation(
                         chat_id=chat_id,
@@ -616,6 +637,14 @@ async def _send_cached_media_to_chat(
     width = height = None
     if cached.kind in (MediaKind.VIDEO, MediaKind.ANIMATION):
         width, height = _require_video_geometry(cached.video_width, cached.video_height)
+    if cached.kind is MediaKind.PHOTO:
+        return await context.bot.send_photo(
+            chat_id=chat_id,
+            photo=cached.file_id,
+            caption=caption.text,
+            caption_entities=caption.entities or None,
+            disable_notification=True,
+        )
     if cached.kind is MediaKind.ANIMATION:
         message = await context.bot.send_animation(
             chat_id=chat_id,
@@ -675,4 +704,6 @@ def _file_id_and_kind_from_message(message: Message) -> tuple[str, MediaKind]:
         return message.audio.file_id, MediaKind.AUDIO
     if message.document is not None:
         return message.document.file_id, MediaKind.DOCUMENT
+    if message.photo:
+        return message.photo[-1].file_id, MediaKind.PHOTO
     raise RuntimeError(strings.TELEGRAM_NO_FILE_ID)

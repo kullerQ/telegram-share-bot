@@ -23,9 +23,16 @@ from telegram.ext import ContextTypes
 
 from telegram_share_bot import strings
 from telegram_share_bot.config import Settings
-from telegram_share_bot.media.models import MediaFormat, TimeRange, VideoQualityPolicy
+from telegram_share_bot.media.models import (
+    DownloadError,
+    MediaFormat,
+    TimeRange,
+    VideoQualityPolicy,
+)
 from telegram_share_bot.media.requests import format_time_range
+from telegram_share_bot.media.security import is_allowed_media_host, is_https_url
 from telegram_share_bot.media.work import MediaWorkLease, MediaWorkSupervisor
+from telegram_share_bot.media.x_source import Snapshot, snapshot
 from telegram_share_bot.storage.media_cache import MediaCache
 from telegram_share_bot.storage.user_settings import UserSharingSettings
 
@@ -206,6 +213,30 @@ async def _acquire_download_slot(
     return await supervisor.acquire(timeout_seconds)
 
 
+async def _x_snapshot(
+    context: ContextTypes.DEFAULT_TYPE,
+    url: str,
+    media_format: MediaFormat,
+    preferences: UserSharingSettings,
+) -> Snapshot:
+    settings = _settings(context)
+    if not is_allowed_media_host(url, settings.allowed_media_hosts):
+        raise DownloadError(strings.DOWNLOAD_HOST_NOT_ALLOWED)
+    if settings.https_only and not is_https_url(url):
+        raise DownloadError(strings.DOWNLOAD_HTTPS_REQUIRED)
+    lease = await _acquire_download_slot(context, settings.download_timeout_seconds)
+    try:
+        async with asyncio.timeout(lease.remaining_seconds()):
+            return await snapshot(url, media_format, preferences)
+    except TimeoutError as exc:
+        raise DownloadError(
+            strings.DOWNLOAD_TIMED_OUT.format(timeout_seconds=settings.download_timeout_seconds),
+            retryable=True,
+        ) from exc
+    finally:
+        await lease.release()
+
+
 def _user_download_lock(context: ContextTypes.DEFAULT_TYPE) -> asyncio.Lock:
     lock = context.application.bot_data.get(_USER_DOWNLOADS_LOCK_KEY)
     if not isinstance(lock, asyncio.Lock):
@@ -359,6 +390,8 @@ def _store_pending_clip_choice(
 def _format_choice_keyboard(
     choice_id: str,
     preferred_quality: VideoQualityPolicy = VideoQualityPolicy.AUTO,
+    *,
+    post: bool = False,
 ) -> InlineKeyboardMarkup:
     preferred_prefix = {
         VideoQualityPolicy.BEST: _VIDEO_BEST_CALLBACK_PREFIX,
@@ -380,6 +413,8 @@ def _format_choice_keyboard(
             ),
         ]
     ]
+    if post:
+        rows[0].append(InlineKeyboardButton("\U0001d54f Post", callback_data=f"post:{choice_id}"))
     rows.append(
         [
             InlineKeyboardButton(

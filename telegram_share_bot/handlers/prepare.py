@@ -55,6 +55,7 @@ from .state import (
     _settings,
     _store_pending_url,
     _task_map,
+    _x_snapshot,
 )
 from .trace import _download_failure_category, _SendTrace
 
@@ -121,6 +122,10 @@ async def _prepare_inline_media(
         )
 
     try:
+        post = None
+        if media_format in (MediaFormat.POST, MediaFormat.PHOTO):
+            post = await _x_snapshot(context, url, media_format, preferences)
+            cache_quality = post.key
         # 1. Attempt instant send from cache
         cached = (
             await cache.get_preferred_video(
@@ -275,6 +280,7 @@ async def _prepare_inline_media(
             return
         download_started_at = time.monotonic()
         media = await download_media(
+            x_snapshot=post,
             url=url,
             download_dir=settings.download_dir,
             max_file_bytes=settings.max_file_bytes,

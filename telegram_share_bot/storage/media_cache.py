@@ -19,6 +19,7 @@ from telegram_share_bot.platforms.urls import (
     is_youtube_url,
     normalize_url,
     safe_url_for_log,
+    x_target,
 )
 
 logger = logging.getLogger(__name__)
@@ -131,6 +132,9 @@ def _cache_key(
     norm_url = normalize_url(url)
     if not norm_url:
         return None
+    target = x_target(url)
+    if target and target[2]:
+        norm_url += f"/{target[1]}/{target[2]}"
     clip_suffix = time_range.cache_suffix() if time_range is not None else ""
     # Earlier video entries lack the validated display-geometry upload contract.
     delivery = "&delivery=3" if media_format is MediaFormat.VIDEO else ""

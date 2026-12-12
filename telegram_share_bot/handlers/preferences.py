@@ -211,6 +211,11 @@ def _settings_keyboard(
             ],
             [
                 InlineKeyboardButton(
+                    "\U0001d54f Post settings →", callback_data=f"settings:{user_id}:menu:x"
+                )
+            ],
+            [
+                InlineKeyboardButton(
                     "Reset to default",
                     callback_data=f"settings:{user_id}:all:reset",
                     style=KeyboardButtonStyle.DANGER,
@@ -218,3 +223,75 @@ def _settings_keyboard(
             ],
         ]
     )
+
+
+X_OPTIONS = {
+    "x_theme": {"dark": "Dark", "light": "Light"},
+    "x_display": {"original": "Original", "translated": "Translated", "both": "Both"},
+    "x_language": {
+        "en": "English",
+        "pl": "Polski",
+        "uk": "Українська",
+        "ru": "Русский",
+        "de": "Deutsch",
+        "fr": "Français",
+        "es": "Español",
+        "it": "Italiano",
+        "pt": "Português",
+        "tr": "Türkçe",
+        "ar": "العربية",
+        "cs": "Čeština",
+        "nl": "Nederlands",
+        "hi": "हिन्दी",
+        "ja": "日本語",
+        "ko": "한국어",
+        "sv": "Svenska",
+        "zh-cn": "简体中文",
+        "he": "עברית",
+        "th": "ไทย",
+    },
+}
+
+
+def _x_panel(user_id: int, p: UserSharingSettings, panel: str) -> tuple[str, InlineKeyboardMarkup]:
+    def button(label: str, field: str, value: str) -> InlineKeyboardButton:
+        selected = getattr(p, field, None) == value
+        return InlineKeyboardButton(
+            ("✅ " if selected else "") + label, callback_data=f"settings:{user_id}:{field}:{value}"
+        )
+
+    languages = X_OPTIONS["x_language"]
+    rows: list[list[InlineKeyboardButton]] = []
+    if panel == "x":
+        text = "<b>\U0001d54f Post settings</b>\n\nChoose a theme and translation mode.\n"
+        text += "If translation is unavailable, the original is used."
+        for field in ("x_theme", "x_display"):
+            rows.append([button(label, field, key) for key, label in X_OPTIONS[field].items()])
+        if p.x_display != "original":
+            rows.append(
+                [
+                    button(
+                        "Language · " + languages.get(p.x_language, "English") + " →",
+                        "menu",
+                        "languages",
+                    )
+                ]
+            )
+        rows.append([button("← Back", "menu", "main")])
+    else:
+        text = "<b>Translation language</b>\nChoose a language for rendered posts."
+        options = list(languages.items())
+        start = 10 if panel == "more" else 0
+        for i in range(start, start + 10, 2):
+            rows.append([button(label, "x_language", key) for key, label in options[i : i + 2]])
+        rows.append(
+            [
+                button(
+                    "← Previous" if start else "More languages →",
+                    "menu",
+                    "languages" if start else "more",
+                )
+            ]
+        )
+        rows.append([button("← Back", "menu", "x")])
+    return text, InlineKeyboardMarkup(rows)

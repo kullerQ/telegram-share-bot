@@ -31,7 +31,7 @@ from telegram_share_bot.media.requests import extract_media_request, format_time
 from telegram_share_bot.media.security import is_allowed_media_host, is_https_url
 from telegram_share_bot.media.work import MediaWorkLease
 from telegram_share_bot.platforms.icons import provider_for_log
-from telegram_share_bot.platforms.urls import has_url_credentials
+from telegram_share_bot.platforms.urls import has_url_credentials, x_target
 from telegram_share_bot.storage.media_cache import CachedMedia
 from telegram_share_bot.storage.user_settings import CaptionPreference, UserSharingSettings
 
@@ -43,10 +43,12 @@ from .delivery import (
     is_invalid_cached_file_id_error,
 )
 from .preferences import (
+    X_OPTIONS,
     _settings_keyboard,
     _settings_text,
     _user_preferences,
     _user_settings_store,
+    _x_panel,
 )
 from .state import (
     PendingClipChoice,
@@ -60,6 +62,7 @@ from .state import (
     _settings,
     _store_pending_clip_choice,
     _try_acquire_user_download_slot,
+    _x_snapshot,
 )
 from .trace import _download_failure_category, _SendTrace
 
@@ -139,7 +142,14 @@ async def settings_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         return
 
     store = _user_settings_store(context)
-    if field == "quality":
+    panel = "main"
+    if field == "menu" and value in {"main", "x", "languages", "more"}:
+        preferences = await store.get(user_id)
+        panel = value
+    elif field in X_OPTIONS and value in X_OPTIONS[field]:
+        preferences = await store.set_x(user_id, field, value)
+        panel = "x"
+    elif field == "quality":
         try:
             selected_quality = VideoQualityPolicy(value)
         except ValueError:
@@ -167,11 +177,16 @@ async def settings_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         await query.answer(text=strings.SETTINGS_INVALID_CHOICE, show_alert=True)
         return
 
-    await query.answer(text=strings.SETTINGS_SAVED)
+    await query.answer(text=strings.SETTINGS_SAVED if field != "menu" else None)
+    if panel == "main":
+        text = _settings_text(preferences, _settings(context))
+        keyboard = _settings_keyboard(user_id, preferences, _settings(context))
+    else:
+        text, keyboard = _x_panel(user_id, preferences, panel)
     try:
         await query.edit_message_text(
-            _settings_text(preferences, _settings(context)),
-            reply_markup=_settings_keyboard(user_id, preferences, _settings(context)),
+            text,
+            reply_markup=keyboard,
             parse_mode=ParseMode.HTML,
         )
     except BadRequest as exc:
@@ -239,7 +254,23 @@ async def url_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         )
         return
 
-    if preferences.default_format is not None:
+    target = x_target(url)
+    if target and target[1] == "photo":
+        status = await message.reply_text(strings.DIRECT_PREPARING)
+        await _run_direct_download(
+            context,
+            chat_id=message.chat_id,
+            user_id=user_id,
+            url=url,
+            custom_caption=custom_caption,
+            time_range=None,
+            status_message=status,
+            media_format=MediaFormat.PHOTO,
+            preferences=preferences,
+        )
+        return
+    offer_post = bool(target and target[1] == "post")
+    if preferences.default_format is not None and not offer_post:
         status = await message.reply_text(strings.DIRECT_PREPARING)
         await _run_direct_download(
             context,
@@ -274,8 +305,12 @@ async def url_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     )
     await message.reply_text(
         strings.DIRECT_FORMAT_PROMPT,
-        reply_markup=_format_choice_keyboard(choice_id, preferences.video_quality),
+        reply_markup=_format_choice_keyboard(choice_id, preferences.video_quality, post=offer_post),
     )
+
+
+async def post_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _explicit_format_command(update, context, MediaFormat.POST)
 
 
 async def audio_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -316,6 +351,13 @@ async def _explicit_format_command(
             quality_policy = requested_policy
             raw_request = remainder.strip() if separator else ""
     request = extract_media_request(raw_request)
+    if media_format is MediaFormat.POST:
+        target = x_target(request.url or "")
+        if not target or target[1] != "post":
+            await message.reply_text(
+                "Use /post followed by an X post link without /video or /photo."
+            )
+            return
     if request.url is None:
         usage = (
             strings.DIRECT_AUDIO_USAGE
@@ -399,6 +441,15 @@ async def _run_direct_download(
         preferences = await _user_preferences(context, user_id)
     cache_quality = _cache_quality_policy(media_format, quality_policy)
 
+    post = None
+    if media_format in (MediaFormat.POST, MediaFormat.PHOTO):
+        try:
+            post = await _x_snapshot(context, url, media_format, preferences)
+            cache_quality = post.key
+        except DownloadError as exc:
+            trace.event("failed", failure="post_lookup", level=logging.WARNING)
+            await _edit_direct_status(status_message, str(exc))
+            return
     if not skip_cache:
         cached = (
             await cache.get_preferred_video(
@@ -570,6 +621,7 @@ async def _run_direct_download(
 
         download_started_at = time.monotonic()
         media = await download_media(
+            x_snapshot=post,
             url=url,
             download_dir=settings.download_dir,
             max_file_bytes=settings.max_file_bytes,

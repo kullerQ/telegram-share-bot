@@ -22,5 +22,6 @@ repos:
           - python-telegram-bot==22.8
           - yt-dlp[default]==2026.08.19
           - curl-cffi==0.16.0
+          - Pillow==12.3.0
           - python-dotenv==1.1.1
           - types-yt-dlp
