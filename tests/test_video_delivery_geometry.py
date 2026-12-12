@@ -463,3 +463,36 @@ class TestVideoDeliveryGeometry(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(button.callback_data == "retry:video:final-edit"
                             for row in keyboard.inline_keyboard for button in row))
         self.assertFalse(self.media.path.exists())
+
+    async def test_deleted_inline_progress_skips_upload_and_cleans_up(self) -> None:
+        self.context.bot.edit_message_text.side_effect = [
+            None, BadRequest("Message to edit not found")
+        ]
+        with patch("telegram_share_bot.handlers.prepare.download_media", return_value=self.media):
+            await _prepare_inline_media(
+                self.context, inline_message_id="gone", url=self.url, result_id="gone", user_id=42
+            )
+        self.context.bot.send_video.assert_not_awaited()
+        self.context.bot.edit_message_media.assert_not_awaited()
+        self.assertNotIn("gone", _pending_map(self.context))
+        self.assertFalse(self.media.path.exists())
+
+    async def test_missing_final_inline_target_preserves_fresh_and_cached_media(self) -> None:
+        self.context.bot.edit_message_media.side_effect = [
+            BadRequest("MESSAGE_ID_INVALID"), BadRequest("message not found")
+        ]
+        with (
+            patch("telegram_share_bot.handlers.prepare.download_media", return_value=self.media),
+            self.assertLogs("telegram_share_bot.handlers", level="INFO") as logs,
+        ):
+            for key in ("fresh", "cached"):
+                await _prepare_inline_media(
+                    self.context, inline_message_id=key, url=self.url, result_id=key, user_id=42
+                )
+                self.assertNotIn(key, _pending_map(self.context))
+                self.assertIsNotNone(await self.cache.get_preferred_video(self.url))
+        self.context.bot.send_video.assert_awaited_once()
+        self.assertEqual(self.context.bot.edit_message_text.await_count, 2)
+        self.assertEqual(self.context.bot.edit_message_media.await_count, 2)
+        self.assertEqual(" ".join(logs.output).count("failure=inline_message_unavailable"), 2)
+        self.assertNotIn("upload_network", " ".join(logs.output))

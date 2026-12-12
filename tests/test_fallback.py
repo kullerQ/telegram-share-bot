@@ -108,7 +108,7 @@ class TestCacheFallback(unittest.IsolatedAsyncioTestCase):
 
     async def test_inline_cached_send_errors_preserve_file_and_offer_retry(self) -> None:
         for index, error in enumerate(
-            (NetworkError("temporary connection failure"), BadRequest("message not found"))
+            (NetworkError("temporary connection failure"), BadRequest("invalid caption entities"))
         ):
             with self.subTest(error=type(error).__name__):
                 url = f"https://youtu.be/inline-cache-preserve{index}"
