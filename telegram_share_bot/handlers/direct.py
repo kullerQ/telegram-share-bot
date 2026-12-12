@@ -392,7 +392,7 @@ async def _run_direct_download(
 ) -> None:
     trace = _SendTrace(uuid4().hex[:12], "direct", media_format, time_range, provider_for_log(url))
     trace.cache_outcome = "bypass" if skip_cache else "miss"
-    trace.event("start")
+    trace.event("start", source_url=url)
     cache = _cache(context)
     settings = _settings(context)
     if preferences is None:

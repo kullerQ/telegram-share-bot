@@ -22,6 +22,38 @@ from telegram_share_bot.logging_filters import (
 
 
 class TestLogRedaction(unittest.TestCase):
+    def test_send_source_is_canonical_and_only_on_start(self) -> None:
+        from telegram_share_bot.handlers.trace import _SendTrace
+        from telegram_share_bot.media.models import MediaFormat
+
+        formatter = RedactTelegramBotUrlFormatter("%(message)s")
+        for raw, expected in (
+            (
+                "https://youtu.be/dQw4w9WgXcQ?si=secret",
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            ),
+            (
+                "https://www.tiktok.com/@demo/video/123?foo=secret",
+                "https://www.tiktok.com/@demo/video/123",
+            ),
+            ("https://x.com/demo/status/123#secret", "https://x.com/demo/status/123"),
+            ("https://instagram.com/p/ABC/?igsh=secret", "https://www.instagram.com/p/ABC/"),
+            ("https://example.com/secret?key=secret", "https://example.com"),
+            ("https://youtu.be/dQw4w9WgXcQ?sig=secret", "<redacted-url>"),
+            ("https://user:secret@example.com/path", "<redacted-url>"),
+        ):
+            with (
+                self.subTest(expected=expected),
+                self.assertLogs("telegram_share_bot.handlers") as logs,
+            ):
+                trace = _SendTrace("op", "inline", MediaFormat.VIDEO, None, "test")
+                trace.event("start", source_url=raw)
+                trace.event("download")
+            first, second = logs.records
+            self.assertNotIn("secret", repr(first.__dict__))
+            self.assertTrue(formatter.format(first).endswith(" source=" + expected))
+            self.assertNotIn("source=", formatter.format(second))
+
     def test_filter_and_formatter_hide_tokens_and_all_url_queries(self) -> None:
         token = "123456789:abcdefghijklmnopqrstuvwxyzABCDEFGHI"
         record = logging.LogRecord(
