@@ -332,3 +332,28 @@ def _normalize_tiktok(netloc: str, path: str) -> str | None:
             user, photo_id = photo_match.group(1), photo_match.group(2)
             return f"https://www.tiktok.com/{user}/photo/{photo_id}"
     return None
+
+
+_PUBLIC_MEDIA_LINK = re.compile(
+    r"https://(?:www\.youtube\.com/watch\?v=[\w-]{11}"
+    r"|x\.com/[\w]+/status/\d+"
+    r"|www\.instagram\.com/(?:reel|p)/[\w-]+/"
+    r"|www\.tiktok\.com/@[\w.-]+/(?:video|photo)/\d+"
+    r"|(?:vm|vt)\.tiktok\.com/[\w-]+/?"
+    r"|(?:www\.)?tiktok\.com/t/[\w-]+/?)",
+    re.ASCII,
+)
+
+
+def media_source_for_log(url: str) -> str:
+    """Expose public post identifiers only. Other paths may contain private tokens."""
+    if has_url_credentials(url) or looks_signed_url(url):
+        return "<redacted-url>"
+    parsed = urlsplit(url)
+    host = parsed.hostname or ""
+    if parsed.scheme not in ("http", "https") or not re.fullmatch(r"[a-z0-9.-]+", host):
+        return "<redacted-url>"
+    canonical = normalize_url(url)
+    if _PUBLIC_MEDIA_LINK.fullmatch(canonical):
+        return canonical
+    return f"{parsed.scheme}://{host}"

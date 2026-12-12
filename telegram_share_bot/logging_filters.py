@@ -13,6 +13,8 @@ from types import TracebackType
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+from telegram_share_bot.platforms.urls import media_source_for_log
+
 # httpx logs: HTTP Request: POST https://api.telegram.org/bot<TOKEN>/<method> "..."
 # request.url is an httpx.URL object, not a str — redact via str(value).
 _TELEGRAM_BOT_URL_RE = re.compile(
@@ -120,7 +122,12 @@ class RedactTelegramBotUrlFormatter(logging.Formatter):
             record = copy.copy(record)
             record.exc_text = None
         text = _redact_telegram_secrets(super().format(record))
-        return _HTTP_URL_RE.sub("<redacted-url>", text)
+        text = _HTTP_URL_RE.sub("<redacted-url>", text)
+        # Keep general log redaction intact, including arbitrary URLs in exceptions.
+        source = getattr(record, "media_source", None)
+        if isinstance(source, str):
+            text += f" source={media_source_for_log(source)}"
+        return text
 
 
 def configure_logging(

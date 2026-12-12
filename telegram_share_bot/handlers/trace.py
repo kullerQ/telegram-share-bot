@@ -14,6 +14,7 @@ from telegram_share_bot.media.models import (
     VideoMetadataError,
     VideoUnavailableError,
 )
+from telegram_share_bot.platforms.urls import media_source_for_log
 
 logger = logging.getLogger("telegram_share_bot.handlers")
 
@@ -32,6 +33,7 @@ class _SendTrace:
         self,
         stage: str,
         *,
+        source_url: str | None = None,
         stage_started_at: float | None = None,
         failure: str = "none",
         level: int = logging.INFO,
@@ -41,7 +43,7 @@ class _SendTrace:
         telegram_width: int | None = None,
         telegram_height: int | None = None,
     ) -> None:
-        """Log an operation stage without its URL, caption, or Telegram token."""
+        """Include only a sanitized source on the initial send event."""
         stage_seconds = (
             f"{time.monotonic() - stage_started_at:.1f}"
             if stage_started_at is not None
@@ -69,6 +71,7 @@ class _SendTrace:
             failure,
             geometry,
             exc_info=exc_info,
+            extra={"media_source": media_source_for_log(source_url)} if source_url else None,
         )
 
 
