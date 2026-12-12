@@ -3,7 +3,7 @@ set -eu
 
 image_ref="${1:?usage: smoke_docker_image.sh IMAGE_REF}"
 
-docker run --rm \
+docker run --rm -i \
     --env BOT_TOKEN=123456789:codex-image-smoke \
     --env STORAGE_CHAT_ID=-1001234567890 \
     --env ALLOW_PUBLIC=true \
@@ -26,4 +26,30 @@ docker run --rm \
         test -f /app/data/user_settings.db
         test -f /app/logs/bot.log
         ffmpeg -hide_banner -version >/dev/null
-    '
+        python -
+    ' <<'PY'
+import threading
+import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from telegram_share_bot.media.x_render import Layout
+from telegram_share_bot.media.x_source import Snapshot
+
+# Pango can silently substitute a missing face or draw placeholder boxes.
+fonts = Path("/usr/share/fonts/noto")
+for weight in ("Regular", "Bold"):
+    for script in ("", "Arabic", "Hebrew", "Devanagari", "Thai", "CJK"):
+        ext = "ttc" if script == "CJK" else "ttf"
+        assert (fonts / f"NotoSans{script}-{weight}.{ext}").is_file(), (script, weight)
+assert (fonts / "NotoColorEmoji.ttf").is_file()
+assert not list(fonts.glob("NotoSerif*"))
+
+with TemporaryDirectory() as tmp:
+    snapshot = Snapshot((), "light", "full", "en")
+    layout = Layout(snapshot, Path(tmp), time.monotonic() + 30, threading.Event())
+    sample = "Zażółć Привіт 中文 日本語 한국어 مرحبا שלום नमस्ते สวัสดี 🌍"
+    for bold in (False, True):
+        image = layout.text(sample, 27, 700, bold=bold, wrap=True)
+        assert image.getbbox(), "Empty X post text"
+PY

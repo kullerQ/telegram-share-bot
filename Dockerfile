@@ -52,7 +52,15 @@ COPY --from=ffmpeg /ffmpeg /usr/local/bin/ffmpeg
 
 WORKDIR /app
 
-RUN apk add --no-cache pango-tools font-noto font-noto-cjk font-noto-emoji font-noto-arabic font-noto-hebrew font-noto-devanagari font-noto-thai
+# X posts use Noto Sans regular and bold, including real CJK bold for author names.
+# Prune in the install layer so unused faces never enter the image.
+RUN apk add --no-cache pango-tools font-noto font-noto-cjk font-noto-emoji \
+        font-noto-arabic font-noto-hebrew font-noto-devanagari font-noto-thai \
+    && find /usr/share/fonts/noto -type f \
+        ! -name 'NotoSans*-Regular.ttf' ! -name 'NotoSans*-Bold.ttf' \
+        ! -name 'NotoSansCJK-Regular.ttc' ! -name 'NotoSansCJK-Bold.ttc' \
+        ! -name 'NotoColorEmoji.ttf' -delete \
+    && fc-cache -f
 
 RUN addgroup -g 1000 appgroup \
     && adduser -u 1000 -G appgroup -s /sbin/nologin -D appuser \
