@@ -174,6 +174,7 @@ INLINE_ALREADY_PREPARING = "This media is already being prepared."
 # --- After user chooses an inline result -------------------------------------
 
 INLINE_CHOSEN_NO_URL = "No URL found in the query."
+INLINE_PROGRESS = "{message}\n{url}"
 INLINE_DOWNLOADING = "Downloading media…\n{url}"
 INLINE_UPLOADING = "Sending media to Telegram…\n{url}"
 INLINE_CHOSEN_DOWNLOAD_FAILED = "Download failed."

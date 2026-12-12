@@ -278,7 +278,7 @@ async def _prepare_inline_media(
             )
             future = asyncio.run_coroutine_threadsafe(
                 edit_status(
-                    message,
+                    strings.INLINE_PROGRESS.format(message=message, url=display_url),
                     reply_markup=_cancel_keyboard(result_id),
                 ),
                 loop,

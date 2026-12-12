@@ -543,10 +543,18 @@ class TestMediaProgress(unittest.IsolatedAsyncioTestCase):
         self.context.bot.edit_message_text = AsyncMock()
         self.context.bot.edit_message_media = AsyncMock()
         media = self._media("clip")
+
+        async def download_with_progress(**kwargs: object) -> DownloadedMedia:
+            for stage in ("on_optimizing", "on_normalizing"):
+                callback = kwargs[stage]
+                assert callable(callback)
+                await asyncio.to_thread(callback)
+            return media
+
         with (
             patch(
                 "telegram_share_bot.handlers.prepare.download_media",
-                new=AsyncMock(return_value=media),
+                new=AsyncMock(side_effect=download_with_progress),
             ),
             patch(
                 "telegram_share_bot.handlers.prepare._upload_for_file_id",
@@ -570,6 +578,8 @@ class TestMediaProgress(unittest.IsolatedAsyncioTestCase):
             states,
             [
                 strings.INLINE_DOWNLOADING.format(url=display_url),
+                f"{strings.OPTIMIZING_FOR_TELEGRAM}\n{display_url}",
+                f"{strings.CHECKING_AUDIO_VOLUME}\n{display_url}",
                 strings.INLINE_UPLOADING.format(url=display_url),
             ],
         )
