@@ -19,6 +19,7 @@ from telegram_share_bot.media.network import GuardedAsyncHTTPTransport
 from telegram_share_bot.platforms.urls import has_url_credentials, x_target
 from telegram_share_bot.storage.user_settings import UserSharingSettings
 
+MAX_ATTACHMENTS = 20
 UNAVAILABLE = "This X post is unavailable. Check that the post is public."
 TEMPORARY = "Could not load this X post right now. Try again or choose Video or Audio."
 
@@ -80,7 +81,11 @@ def parse_post(data: dict[str, Any], language: str) -> Post:
     attachments: list[Attachment] = []
     for item in (data.get("media") or {}).get("all") or []:
         kind = item["type"]
-        if kind not in {"video", "gif", "photo", "animated_gif"} or len(attachments) >= 4:
+        if len(attachments) >= MAX_ATTACHMENTS:
+            raise DownloadError(
+                f"Cannot render more than {MAX_ATTACHMENTS} attachments per X post."
+            )
+        if kind not in {"video", "gif", "photo", "animated_gif"}:
             raise DownloadError("Unsupported X attachment.")
         url = item["url"]
         if kind != "photo" and ".mp4" not in urlsplit(url).path.lower():

@@ -389,8 +389,10 @@ def movie(layout: Layout, canvas: Image.Image, limit: int, max_seconds: int) -> 
         for j, a in enumerate(slot.items):
             source += 1
             still = a.path.suffix == ".png"
+            # Bound decoder threads when FFmpeg opens a whole carousel at once.
+            args += ["-threads", "1"]
             if still:
-                args += ["-threads", "1", "-framerate", str(FPS)]
+                args += ["-framerate", str(FPS)]
             args += ["-protocol_whitelist", "file", "-i", str(a.path)]
             transition = 0.32 if j and still and slot.items[j - 1].path.suffix == ".png" else 0
             chain = (

@@ -280,6 +280,32 @@ class TestLayout(unittest.TestCase):
         self.assertLess(canvas.height, 1200)
         self.assertEqual(canvas.getpixel((540, 500))[3], 0)
 
+    def test_twenty_gifs_use_actual_clip_durations_in_source_order(self):
+        items = [
+            {"type": "gif", "url": f"https://video.twimg.com/{i}.mp4", "duration": 0}
+            for i in range(20)
+        ]
+        post = parse_post(dict(DATA, media={"all": items}), "en")
+        self.assertEqual([a.url for a in post.media], [item["url"] for item in items])
+        for i in range(20):
+            (self.root / f"asset0-{i}").write_bytes(b"\x00\x00\x00\x18ftyp")
+        layout = Layout(replace(self.s, posts=(post,)), self.root, self.deadline, self.abort)
+        probes = [
+            SimpleNamespace(display_dimensions=(320, 240), duration=1 + i / 10, audio_codec=None)
+            for i in range(20)
+        ]
+        with patch("telegram_share_bot.media.x_render._probe_video_file", side_effect=probes):
+            layout.compose()
+        self.assertEqual(len(layout.slots), 1)
+        self.assertEqual([a.seconds for a in layout.slots[0].items], [p.duration for p in probes])
+
+    def test_oversized_carousel_has_distinct_error(self):
+        item = {"type": "gif", "url": "https://video.twimg.com/clip.mp4"}
+        with self.assertRaisesRegex(DownloadError, "more than 20"):
+            parse_post(dict(DATA, media={"all": [item] * 21}), "en")
+        with self.assertRaisesRegex(DownloadError, "Unsupported X attachment"):
+            parse_post(dict(DATA, media={"all": [{"type": "unknown"}]}), "en")
+
     def test_carousel_uses_one_slot_in_source_order(self):
         media = tuple(Attachment("photo", str(i), "") for i in range(4))
         for i in range(4):
