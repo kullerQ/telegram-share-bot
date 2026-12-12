@@ -7,7 +7,9 @@ import time
 from dataclasses import dataclass, field
 
 from telegram_share_bot import strings
+from telegram_share_bot.diagnostics import Diagnostics
 from telegram_share_bot.media.models import (
+    DirectMediaStream,
     DownloadedMedia,
     DownloadError,
     MediaFormat,
@@ -15,8 +17,9 @@ from telegram_share_bot.media.models import (
     VideoMetadataError,
     VideoUnavailableError,
 )
-from telegram_share_bot.monitoring import Event, History
+from telegram_share_bot.monitoring import ERRORS, TERMINAL, Event, History
 from telegram_share_bot.platforms.urls import media_source_for_log
+from telegram_share_bot.storage.media_cache import CachedMedia
 
 logger = logging.getLogger("telegram_share_bot.handlers")
 
@@ -32,13 +35,27 @@ class _SendTrace:
     cache_outcome: str = "miss"
 
     history: History | None = None
+    diagnostic: Diagnostics = field(default_factory=Diagnostics)
     source: str = ""
     timeline: list[str] = field(default_factory=list)
     finished: bool = False
     result: str = ""
 
+    def describe_remote(self, media: CachedMedia | DirectMediaStream) -> None:
+        self.result = f"kind={media.kind.value}"
+        if media.duration:
+            self.result += f" duration_s={media.duration}"
+        if isinstance(media, CachedMedia):
+            if media.video_width and media.video_height:
+                self.result += f" resolution={media.video_width}x{media.video_height}"
+        elif media.size_bytes:
+            self.result += f" bytes={media.size_bytes}"
+
     def describe(self, media: DownloadedMedia) -> None:
-        fields = []
+        fields = [f"kind={media.kind.value}"]
+        suffix = media.path.suffix.lower()
+        if suffix in {".mp4", ".m4a", ".mp3", ".webm", ".jpg", ".png", ".gif", ".ogg", ".mov"}:
+            fields.append(f"container={suffix[1:]}")
         try:
             fields.append(f"bytes={media.path.stat().st_size}")
         except OSError:
@@ -67,14 +84,7 @@ class _SendTrace:
         stage_seconds = (
             f"{time.monotonic() - stage_started_at:.1f}" if stage_started_at is not None else "-"
         )
-        terminal = stage in {
-            "complete",
-            "cancelled",
-            "denied",
-            "failed",
-            "cache_send_failed",
-            "stopped",
-        }
+        terminal = stage in TERMINAL
         if self.finished:
             return
         self.finished = terminal
@@ -105,6 +115,22 @@ class _SendTrace:
             elapsed = time.monotonic() - self.started_at
             timing = f" ({stage_seconds}s)" if stage_started_at is not None else ""
             self.timeline.append(f"+{elapsed:.1f}s {stage}{timing}")
+            diagnostic = ""
+            if terminal:
+                try:
+                    current = self.history.activity()
+                    active = sum(e.stage not in TERMINAL for e in current)
+                    queued = sum(e.stage == "queued" for e in current)
+                    diagnostic = self.diagnostic.finish(stage in ERRORS)
+                    diagnostic += f"\nRecent active requests: {active} · queued: {queued}"
+                except Exception:
+                    logger.warning("Diagnostic snapshot unavailable")
+            else:
+                self.diagnostic.last_stage = stage
+            if geometry:
+                self.diagnostic.add(geometry.strip())
+            if failure != "none" and not terminal:
+                self.diagnostic.add(f"{stage}: {failure}")
             self.history.record(
                 Event(
                     self.operation_id,
@@ -119,6 +145,7 @@ class _SendTrace:
                     failure,
                     self.result,
                     "\n".join(self.timeline[-32:])[:2048],
+                    diagnostics=diagnostic,
                 ),
                 terminal,
             )

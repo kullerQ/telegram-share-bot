@@ -440,12 +440,15 @@ async def _run_direct_download(
     settings = _settings(context)
     if preferences is None:
         preferences = await _user_preferences(context, user_id)
+    trace.diagnostic.configure(settings, quality_policy, time_range)
     cache_quality = _cache_quality_policy(media_format, quality_policy)
 
     post = None
     if media_format in (MediaFormat.POST, MediaFormat.PHOTO):
         try:
+            trace.event("post_lookup")
             post = await _x_snapshot(context, url, media_format, preferences)
+            trace.diagnostic.post(post)
             cache_quality = post.key
         except DownloadError as exc:
             trace.event("failed", failure="post_lookup", level=logging.WARNING)
@@ -463,6 +466,8 @@ async def _run_direct_download(
         )
         if cached is not None:
             trace.cache_outcome = "hit"
+            trace.event("cached_delivery")
+            trace.describe_remote(cached)
             try:
                 await _edit_direct_status(status_message, strings.DIRECT_UPLOADING)
             except TelegramError:
@@ -568,6 +573,8 @@ async def _run_direct_download(
                 on_worker_registered=register_worker,
             )
             if direct_stream is not None:
+                trace.event("telegram_url_import")
+                trace.describe_remote(direct_stream)
                 ensure_full_media_duration(
                     direct_stream.duration, settings.max_media_duration_seconds
                 )
@@ -623,9 +630,11 @@ async def _run_direct_download(
                 future.result(timeout=5)
 
         download_started_at = time.monotonic()
+        trace.result = ""
         trace.event("downloading")
         media = await download_media(
             x_snapshot=post,
+            diagnostics=trace.diagnostic if trace.history else None,
             url=url,
             download_dir=settings.download_dir,
             max_file_bytes=settings.max_file_bytes,

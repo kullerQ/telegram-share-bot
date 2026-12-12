@@ -20,7 +20,7 @@ from telegram.constants import ChatType
 from telegram.error import BadRequest, TelegramError
 from telegram.ext import ContextTypes
 
-from telegram_share_bot.monitoring import DAY, VERSION, Event, History
+from telegram_share_bot.monitoring import DAY, TERMINAL, VERSION, Event, History
 
 audit = logging.getLogger("telegram_share_bot.admin.audit")
 Button = tuple[str, str]
@@ -235,7 +235,14 @@ class Panel:
                 f"{e.result}\n{e.source}\n\nDiagnostics · elapsed since start\n"
                 f"{e.timeline or 'Timeline expired'}"
             )
-            return text, [[("← Results", session.back), HOME]]
+            if h.diagnostic_report(op):
+                rows.append(
+                    [("Diagnostic report", f"report:{op}"), ("Download .txt", f"file:{op}")]
+                )
+            else:
+                text += "\nNo diagnostic snapshot retained."
+            rows.append([("← Results", session.back), HOME])
+            return text, rows
         if key.startswith("filter:"):
             _, issues, day = key.split(":")
             buttons = [(p, f"list:0:{issues}:{p}:{day}") for p, *_ in h.stats(now - h.days * DAY)]
@@ -359,6 +366,29 @@ class Panel:
             audit.info("Monitoring view %s", key.split(":")[0])
             # Use the exact snapshot the admin tapped, even if live data has advanced.
             displayed = q.message.text if isinstance(q.message, Message) else None
+            if key.startswith(("report:", "file:")):
+                op = key.split(":")[1]
+                report = await asyncio.to_thread(self.history.diagnostic_report, op)
+                if not report:
+                    await self.refresh(context.bot, user, s, f"op:{op}")
+                    return
+                if key.startswith("file:") or len(report.encode("utf-16-le")) > 8000:
+                    await context.bot.send_document(
+                        chat_id=user,
+                        document=report.encode("utf-8"),
+                        filename=f"diagnostic_{op}.txt",
+                        disable_notification=True,
+                        protect_content=False,
+                    )
+                else:
+                    await context.bot.send_message(
+                        chat_id=user,
+                        text=code_block(report),
+                        parse_mode="HTML",
+                        disable_notification=True,
+                        protect_content=False,
+                    )
+                return
             if key == "copy":
                 if displayed:
                     await context.bot.send_message(
@@ -380,6 +410,3 @@ class Panel:
                 s.live = asyncio.create_task(self.live_updates(context.bot, user, s))
             if key == "close":
                 self.sessions.pop(user, None)
-
-
-TERMINAL = {"complete", "failed", "cache_send_failed", "denied", "stopped", "cancelled"}

@@ -20,6 +20,7 @@ from telegram_share_bot.config import (
     DEFAULT_MAX_MEDIA_DURATION_SECONDS,
     DEFAULT_SLIDESHOW_IMAGES_LOOP,
 )
+from telegram_share_bot.diagnostics import record, selection
 from telegram_share_bot.media.clips import (
     _download_ranges_param,
     _download_youtube_hls_clip,
@@ -203,6 +204,10 @@ def _download_sync(
                 metadata_started_at = time.monotonic()
                 extracted, from_cache = _extract_info_cached(ydl, url)
                 info = _pick_info(extracted)
+                record(
+                    f"yt-dlp metadata: {time.monotonic() - metadata_started_at:.2f}s, "
+                    f"cached: {from_cache}"
+                )
                 # yt-dlp can carry the probe's merge components into a single-format download.
                 info.pop("requested_formats", None)
                 ensure_video_available(info, media_format)
@@ -279,6 +284,8 @@ def _download_sync(
                     _set_attempt_output_template(
                         ydl, str(attempt_dir / "%(title).80B [%(id)s].%(ext)s")
                     )
+                    record(f"Format attempt {attempt}/{len(selectors)}")
+                    selection("Format selector", selector)
                     _set_attempt_format_selector(ydl, selector)
                     monitor.start_attempt(
                         can_step_down=(
@@ -386,6 +393,10 @@ def _download_sync(
                             attempt_info = _pick_info(processed)
                         else:
                             attempt_info = info
+                        selection("Downloaded format", attempt_info.get("format_id"))
+                        protocol = attempt_info.get("protocol")
+                        if protocol in ("https", "http", "m3u8", "m3u8_native", "https+https"):
+                            record(f"Protocol: {protocol}")
                         path = _resolve_downloaded_path(attempt_info, attempt_dir, ydl)
                         if not path.exists():
                             raise DownloadError(strings.DOWNLOAD_NO_FILE)
@@ -458,6 +469,7 @@ def _download_sync(
                         else:
                             preserved.unlink(missing_ok=True)
                     except (yt_dlp.utils.DownloadError, DownloadError) as exc:
+                        record("Format attempt failed")
                         last_error = exc
                         if monitor.slow_source.is_set():
                             logger.debug(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 import sqlite3
 import threading
 import time
@@ -13,11 +14,13 @@ from dataclasses import astuple, dataclass
 from pathlib import Path
 from typing import Any
 
+from telegram_share_bot.diagnostics import report
 from telegram_share_bot.log_archive import positive
 
 log = logging.getLogger(__name__)
 DAY = 86400
 ERRORS = ("failed", "cache_send_failed")
+TERMINAL = {*ERRORS, "complete", "cancelled", "denied", "stopped"}
 try:
     VERSION = (Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()
 except OSError:
@@ -39,6 +42,7 @@ class Event:
     result: str
     timeline: str
     version: str = VERSION
+    diagnostics: str = ""
 
 
 class History:
@@ -102,14 +106,34 @@ class History:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with closing(sqlite3.connect(self.path, timeout=1)) as db, db:
                 db.execute("PRAGMA secure_delete=ON")
+                db.execute("PRAGMA foreign_keys=ON")
                 db.execute("""CREATE TABLE IF NOT EXISTS requests(
                     op TEXT PRIMARY KEY, at REAL, provider TEXT, route TEXT, fmt TEXT,
                     source TEXT, stage TEXT, elapsed REAL, cache TEXT, failure TEXT,
                     result TEXT, timeline TEXT, version TEXT)""")
                 db.execute("CREATE INDEX IF NOT EXISTS by_time ON requests(at DESC)")
+                db.execute("""CREATE TABLE IF NOT EXISTS diagnostics(
+                    op TEXT PRIMARY KEY REFERENCES requests(op) ON DELETE CASCADE,
+                    details TEXT NOT NULL)""")
                 db.executemany(
                     "INSERT OR REPLACE INTO requests VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    [astuple(e) for e in batch],
+                    [astuple(e)[:-1] for e in batch],
+                )
+                if batch:
+                    try:
+                        disk = (
+                            f"Free disk: {shutil.disk_usage(self.path.parent).free // 1024**2} MiB"
+                        )
+                    except OSError:
+                        disk = "Free disk: unknown"
+                    db.executemany(
+                        "INSERT OR REPLACE INTO diagnostics VALUES(?,?)",
+                        [(e.op, e.diagnostics + "\n" + disk) for e in batch if e.diagnostics],
+                    )
+                db.execute(
+                    """DELETE FROM diagnostics WHERE op IN
+                    (SELECT op FROM requests WHERE at < ?)""",
+                    (now - self.diagnostics * DAY,),
                 )
                 db.execute("DELETE FROM requests WHERE at < ?", (now - self.days * DAY,))
                 db.execute(
@@ -150,6 +174,16 @@ class History:
         except (OSError, sqlite3.Error):
             log.warning("Monitoring query unavailable")
             return []
+
+    def diagnostic_report(self, op: str) -> str | None:
+        rows = self._read(
+            """SELECT r.*,d.details FROM requests r
+            JOIN diagnostics d ON r.op=d.op WHERE r.op=? AND r.at>=?""",
+            (op, time.time() - self.diagnostics * DAY),
+        )
+        if not rows:
+            return None
+        return report(Event(*rows[0][:-1]), rows[0][-1])
 
     def search(
         self,

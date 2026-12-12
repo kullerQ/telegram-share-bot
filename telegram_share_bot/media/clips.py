@@ -14,6 +14,7 @@ import certifi
 from yt_dlp.utils import download_range_func
 
 from telegram_share_bot import strings
+from telegram_share_bot.diagnostics import record, selection
 from telegram_share_bot.media.files import _cleanup_dir
 from telegram_share_bot.media.formats import (
     _MAX_FORMAT_ATTEMPTS,
@@ -294,6 +295,8 @@ def _download_youtube_hls_clip(
             for index, item in enumerate(videos):
                 video_path.unlink(missing_ok=True)
                 format_id = str(item.get("format_id") or "unknown")
+                record(f"HLS video attempt {index + 1}")
+                selection("HLS video format", format_id)
                 logger.debug(
                     "Clip HLS video transfer started: format=%s quality=%s",
                     format_id,
@@ -349,6 +352,8 @@ def _download_youtube_hls_clip(
 
         audio_path = hls_dir / "audio.m4a"
         audio_id = str(audio.get("format_id") or "unknown")
+        selection("HLS audio format", audio_id)
+        record(f"HLS original audio: {_is_original_youtube_audio(audio)}")
         logger.debug("Clip HLS audio transfer started: format=%s", audio_id)
         try:
             _download_hls_clip_stream(

@@ -41,6 +41,7 @@ from telegram_share_bot.media.models import (
     VideoMetadataError,
 )
 from telegram_share_bot.media.work import MediaWorkSupervisor
+from telegram_share_bot.monitoring import History
 from telegram_share_bot.storage.media_cache import CachedMedia, MediaCache
 from telegram_share_bot.storage.user_settings import UserSharingSettings
 
@@ -107,6 +108,44 @@ class TestVideoDeliveryGeometry(unittest.IsolatedAsyncioTestCase):
         lease = await supervisor.try_acquire(10)
         self.assertIsNotNone(lease)
         await lease.release()
+
+    async def test_success_and_failure_snapshots_survive_cleanup(self) -> None:
+        history = History(self.root / "monitoring.db")
+        self.context.application.bot_data["history"] = history
+
+        async def reject(**kwargs):
+            try:
+                raise TimeoutError("sensitive exception")
+            except TimeoutError as cause:
+                raise BadRequest("private rejection") from cause
+
+        for fail in (True, False):
+            self.media.path.parent.mkdir(exist_ok=True)
+            self.media.path.write_bytes(b"fixture")
+            self.context.bot.send_video.side_effect = reject if fail else None
+            with patch(
+                "telegram_share_bot.handlers.direct.download_media", return_value=self.media
+            ):
+                await video_command(
+                    self._command_update(AsyncMock(), self.url + "?sig=private"), self.context
+                )
+            self.assertFalse(self.media.path.exists())
+            history.flush()
+            event = history.search()[0]
+            text = history.diagnostic_report(event.op)
+            self.assertIn("resolution=720x1280", text)
+            self.assertIn("File upload attempts: 1", text)
+            self.assertNotIn("sensitive", text)
+            self.assertNotIn("private", text)
+            self.assertNotIn("Title", text)
+            self.assertNotIn(self.settings.bot_token, text)
+            if fail:
+                self.assertIn("Exception: BadRequest", text)
+                self.assertIn("Cause: TimeoutError", text)
+                self.assertIn("telegram_share_bot.handlers.delivery:", text)
+            else:
+                self.assertIn("Status: complete", text)
+                self.assertNotIn("FAILURE", text)
 
     async def test_video_command_delivers_once_despite_failing_progress_edits(self) -> None:
         supervisor = MediaWorkSupervisor(1)
@@ -317,6 +356,8 @@ class TestVideoDeliveryGeometry(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.cache.get_preferred_video(self.url))
 
     async def test_fresh_then_cached_inline_keeps_identical_geometry(self) -> None:
+        history = History(self.root / "monitoring.db")
+        self.context.application.bot_data["history"] = history
         download = AsyncMock(return_value=self.media)
         with patch("telegram_share_bot.handlers.prepare.download_media", download):
             for inline_id in ("first", "second"):
@@ -330,6 +371,12 @@ class TestVideoDeliveryGeometry(unittest.IsolatedAsyncioTestCase):
                 )
                 sent = self.context.bot.edit_message_media.await_args.kwargs["media"]
                 self.assertEqual((sent.width, sent.height), (720, 1280))
+                history.flush()
+                report = history.diagnostic_report(history.search()[0].op)
+                self.assertIn("resolution=720x1280", report)
+                self.assertIn("Cache: miss" if inline_id == "first" else "Cache: hit", report)
+                self.assertNotIn("Title", report)
+                self.assertNotIn("inline-test", report)
         download.assert_awaited_once()
         self.context.bot.send_video.assert_awaited_once()
 
