@@ -15,6 +15,7 @@ from telegram_share_bot.media.models import (
     VideoMetadataError,
     VideoUnavailableError,
 )
+from telegram_share_bot.monitoring import Event, History
 from telegram_share_bot.platforms.urls import media_source_for_log
 
 logger = logging.getLogger("telegram_share_bot.handlers")
@@ -30,6 +31,9 @@ class _SendTrace:
     started_at: float = field(default_factory=time.monotonic)
     cache_outcome: str = "miss"
 
+    history: History | None = None
+    source: str = ""
+    timeline: list[str] = field(default_factory=list)
     finished: bool = False
     result: str = ""
 
@@ -95,6 +99,29 @@ class _SendTrace:
             details += f" failure={failure}"
         if terminal and self.result:
             details += f" {self.result}"
+        if source_url:
+            self.source = media_source_for_log(source_url)[:512]
+        if self.history is not None:
+            elapsed = time.monotonic() - self.started_at
+            timing = f" ({stage_seconds}s)" if stage_started_at is not None else ""
+            self.timeline.append(f"+{elapsed:.1f}s {stage}{timing}")
+            self.history.record(
+                Event(
+                    self.operation_id,
+                    time.time(),
+                    self.provider,
+                    self.route,
+                    self.media_format.value + (" clip" if self.time_range else ""),
+                    self.source,
+                    stage,
+                    elapsed,
+                    self.cache_outcome,
+                    failure,
+                    self.result,
+                    "\n".join(self.timeline[-32:])[:2048],
+                ),
+                terminal,
+            )
         logger.log(
             level,
             "%s%s",

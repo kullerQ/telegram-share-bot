@@ -59,6 +59,7 @@ RUN addgroup -g 1000 appgroup \
     && chown -R appuser:appgroup /app
 
 COPY --from=builder /opt/venv /opt/venv
+COPY VERSION /app/VERSION
 COPY --chown=appuser:appgroup telegram_share_bot /app/telegram_share_bot
 
 USER appuser
