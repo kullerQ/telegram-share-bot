@@ -48,6 +48,7 @@ class History:
         self.diagnostics = min(self.days, positive("LOG_DIAGNOSTICS_RETENTION_DAYS", 7))
         self.rows = positive("MONITORING_MAX_REQUESTS", 20000)
         self.started = time.time()
+        self.outcomes: deque[Event] | None = None
         self.pending: deque[Event] = deque(maxlen=256)
         self.recent: OrderedDict[str, Event] = OrderedDict()
         self.lock = threading.Lock()
@@ -73,6 +74,16 @@ class History:
                 if len(self.pending) == self.pending.maxlen:
                     self.dropped += 1
                 self.pending.append(event)
+                if self.outcomes is not None:
+                    self.outcomes.append(event)
+
+    def take_outcomes(self) -> list[Event]:
+        with self.lock:
+            if not self.outcomes:
+                return []
+            batch = list(self.outcomes)
+            self.outcomes.clear()
+            return batch
 
     def activity(self) -> list[Event]:
         with self.lock:
@@ -160,11 +171,11 @@ class History:
         )
         return [Event(*row) for row in rows]
 
-    def stats(self, since: float) -> list[tuple[Any, ...]]:
+    def stats(self, since: float, until: float = 1e12) -> list[tuple[Any, ...]]:
         return self._read(
             """SELECT provider,count(*),sum(stage='complete'),
             sum(stage IN ('failed','cache_send_failed')),sum(stage='cancelled'),
-            sum(cache='hit'),avg(elapsed) FROM requests WHERE at>=?
+            sum(cache='hit'),avg(elapsed) FROM requests WHERE at>=? AND at<?
             GROUP BY provider ORDER BY count(*) DESC""",
-            (since,),
+            (since, until),
         )
