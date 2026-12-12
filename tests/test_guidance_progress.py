@@ -354,6 +354,17 @@ class TestMediaProgress(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
+    async def test_empty_inline_query_has_no_sendable_results(self) -> None:
+        for text in ("", "   "):
+            with self.subTest(text=text):
+                update = MagicMock()
+                query = update.inline_query
+                query.from_user.id = 42
+                query.query = text
+                query.answer = AsyncMock()
+                await inline_query(update, self.context)
+                query.answer.assert_awaited_once_with(results=[], cache_time=1, is_personal=True)
+
     async def test_inline_choices_use_known_details_without_remote_metadata(self) -> None:
         url = "https://youtu.be/GKq9nKZpmu0"
         clip = TimeRange(150, 210)
@@ -394,12 +405,9 @@ class TestMediaProgress(unittest.IsolatedAsyncioTestCase):
         download.assert_not_called()
         clip_choice, audio_clip, full_choice, full_audio = query.answer.await_args.kwargs["results"]
         self.assertIn("Send video clip 2:30-3:30", clip_choice.title)
-        self.assertIn(
-            "YouTube · Video · Q: Auto · Cached",
-            clip_choice.description,
-        )
+        self.assertEqual(clip_choice.description, "YouTube · 1:00 · Auto quality · ⚡ Ready")
         self.assertIn("Send audio clip 2:30-3:30", audio_clip.title)
-        self.assertIn("YouTube · Audio · Download", audio_clip.description)
+        self.assertEqual(audio_clip.description, "YouTube · 1:00 · Audio only")
         self.assertIn("Checking clip", clip_choice.input_message_content.message_text)
         self.assertEqual(
             clip_choice.thumbnail_url,
@@ -408,14 +416,11 @@ class TestMediaProgress(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(clip_choice.thumbnail_width, 320)
         self.assertEqual(clip_choice.thumbnail_height, 180)
         self.assertIn("Send full video", full_choice.title)
-        self.assertIn(
-            "YouTube · Video · Q: Auto · Cached",
-            full_choice.description,
-        )
+        self.assertEqual(full_choice.description, "YouTube · Auto quality · ⚡ Ready")
         self.assertIn("Send full audio", full_audio.title)
         self.assertEqual(full_choice.thumbnail_url, clip_choice.thumbnail_url)
 
-    async def test_uncached_inline_video_has_action_and_readiness(self) -> None:
+    async def test_inline_readiness_is_specific_to_the_cached_format(self) -> None:
         query = MagicMock()
         query.from_user = MagicMock(id=42)
         query.query = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
@@ -427,12 +432,16 @@ class TestMediaProgress(unittest.IsolatedAsyncioTestCase):
 
         video, audio = query.answer.await_args.kwargs["results"]
         self.assertEqual(video.title, "▶ Send video")
-        self.assertEqual(
-            video.description,
-            "YouTube · Video · Q: Auto · Download",
-        )
+        self.assertEqual(video.description, "YouTube · Auto quality")
         self.assertEqual(audio.title, "♫ Send audio")
-        self.assertEqual(audio.description, "YouTube · Audio · Download")
+        self.assertEqual(audio.description, "YouTube · Audio only")
+        await self.cache.set(
+            query.query, "AUDIO_ID", MediaKind.AUDIO, "Example", 60, media_format=MediaFormat.AUDIO
+        )
+        await inline_query(update, self.context)
+        fresh_video, ready_audio = query.answer.await_args.kwargs["results"]
+        self.assertEqual(fresh_video.description, "YouTube · Auto quality")
+        self.assertEqual(ready_audio.description, "YouTube · Audio only · ⚡ Ready")
         result = video
         self.assertIn("Checking the media link", result.input_message_content.message_text)
         self.assertEqual(

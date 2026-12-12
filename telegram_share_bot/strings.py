@@ -138,11 +138,6 @@ SETTINGS_NOT_YOURS = "These settings belong to another user."
 
 # --- Inline query (fast answer) ----------------------------------------------
 
-INLINE_EMPTY_TITLE = "Paste a media URL"
-INLINE_EMPTY_DESCRIPTION = (
-    "Type a YouTube, Twitter/X, etc. link after the bot username."
-)
-
 INLINE_NO_URL_TITLE = "No URL found"
 INLINE_NO_URL_DESCRIPTION = "Include a full http(s) link in the inline query."
 
@@ -156,9 +151,11 @@ INLINE_PENDING_FULL_TITLE = "▶ Send full video"
 INLINE_PENDING_FULL_AUDIO_TITLE = "♫ Send full audio"
 INLINE_QUALITY_BEST_SUFFIX = " · Best"
 INLINE_QUALITY_BALANCED_SUFFIX = " · Balanced"
-INLINE_QUALITY_AUTO_DETAIL = "Auto"
-INLINE_QUALITY_BEST_DETAIL = "Best"
-INLINE_QUALITY_BALANCED_DETAIL = "Balanced"
+INLINE_QUALITY_AUTO_DETAIL = "Auto quality"
+INLINE_QUALITY_BEST_DETAIL = "Best quality"
+INLINE_QUALITY_BALANCED_DETAIL = "Balanced quality"
+INLINE_AUDIO_DETAIL = "Audio only"
+INLINE_READY_DETAIL = "⚡ Ready"
 INLINE_PENDING_MESSAGE = "Checking the media link…\n{url}"
 INLINE_PENDING_CLIP_MESSAGE = "Checking clip {range_label}…\n{url}"
 INLINE_CANCEL_BUTTON = "Cancel"

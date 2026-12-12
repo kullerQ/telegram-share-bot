@@ -202,17 +202,19 @@ def _pending_media_article(
 ) -> InlineQueryResultArticle:
     display_url = safe_url_for_log(url)
     platform, _ = _inline_source_details(url, cached)
-    media_type = media_format.value
-    details = [platform, media_type.capitalize()]
+    details = [platform]
+    if time_range is not None and time_range.duration_seconds is not None:
+        details.append(_format_media_duration(time_range.duration_seconds))
     if media_format is MediaFormat.VIDEO:
         details.append(
-            "Q: "
-            + {
+            {
                 VideoQualityPolicy.AUTO: strings.INLINE_QUALITY_AUTO_DETAIL,
                 VideoQualityPolicy.BEST: strings.INLINE_QUALITY_BEST_DETAIL,
                 VideoQualityPolicy.BALANCED: strings.INLINE_QUALITY_BALANCED_DETAIL,
             }[quality_policy]
         )
+    elif media_format is MediaFormat.AUDIO:
+        details.append(strings.INLINE_AUDIO_DETAIL)
     if force_full_title:
         title = (
             strings.INLINE_PENDING_FULL_AUDIO_TITLE
@@ -243,7 +245,8 @@ def _pending_media_article(
     elif media_format is MediaFormat.PHOTO:
         title = "Photo"
         details = ["X", "Original photo"]
-    details.append("Cached" if cached is not None else "Download")
+    elif cached is not None and cached.file_id:
+        details.append(strings.INLINE_READY_DETAIL)
     thumbnail_url = preview.url if preview else platform_icons.thumbnail_url(url, logo_base_url)
     if preview:
         thumbnail_width, thumbnail_height = preview.width, preview.height

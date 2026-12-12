@@ -65,12 +65,7 @@ async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     if not text:
         await _answer_inline_query(
             query,
-            results=[
-                _error_article(
-                    strings.INLINE_EMPTY_TITLE,
-                    strings.INLINE_EMPTY_DESCRIPTION,
-                )
-            ],
+            results=[],
             cache_time=1,
             is_personal=True,
         )
