@@ -228,3 +228,9 @@ Set `PROXY_DNS_PROTECTION=false` to let the proxy resolve destination domains it
 The bot does not forward user media URLs to Telegram for direct source fetching while proxy mode is enabled. Already prepared cached Telegram media can still be reused. Thumbnail URLs and files fetched independently by Telegram's servers or clients are outside this process and cannot be controlled by its proxy setting.
 
 This setting controls the running bot; Docker image pulls/builds use Docker's own network settings. The included Docker healthcheck uses the same proxy/DNS policy. No network request is made just by constructing the bot's configuration. A dead proxy or resolver can prevent startup/polling; check the bot/container logs. Credentials are redacted in logs; avoid sharing your `.env` or Docker environment output.
+
+## Request history
+
+Set `MONITORING_ENABLED=true` to store sanitized send summaries in `monitoring.db` beside the settings database. This is separate from application logs and contains public media links, so restrict access to the data directory. No captions or Telegram user IDs are stored. The bot keeps up to 100 recent operations for 30 minutes in memory and writes finished sends in batches. A crash or unavailable storage can lose recent monitoring events without stopping delivery.
+
+History expires after 30 days or 20,000 requests, whichever comes first. The detailed stage timeline for each operation, including failed requests, expires after seven days. Configure `MONITORING_DAYS`, `MONITORING_MAX_REQUESTS` and `LOG_DIAGNOSTICS_RETENTION_DAYS` to adjust these limits. SQLite reuses freed pages. Maintenance runs at startup, on writes and hourly while idle.

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 from pathlib import Path
 
 import httpx
@@ -51,6 +52,7 @@ from telegram_share_bot.handlers import (
 from telegram_share_bot.logging_filters import configure_logging
 from telegram_share_bot.media.jobs import cleanup_stale_downloads
 from telegram_share_bot.media.work import MediaWorkSupervisor
+from telegram_share_bot.monitoring import History
 from telegram_share_bot.platforms.previews import PreviewResolver
 from telegram_share_bot.proxy.runtime import ProxyRuntime, close_proxy, configure_proxy
 from telegram_share_bot.storage.media_cache import MediaCache
@@ -185,6 +187,9 @@ async def _post_init(application: App) -> None:
 
     if isinstance(settings, Settings):
         await _validate_storage_chat(application, settings)
+    history = application.bot_data.get("history")
+    if isinstance(history, History):
+        history.task = asyncio.create_task(history.run(), name="monitoring-history")
     media_cache = application.bot_data.get("media_cache")
     if isinstance(media_cache, MediaCache):
         await _maintain_media_cache(media_cache)
@@ -222,6 +227,10 @@ async def _shutdown_resources(application: App) -> None:
 async def _post_shutdown(application: App) -> None:
     try:
         await _shutdown_resources(application)
+        history = application.bot_data.get("history")
+        if isinstance(history, History) and history.task:
+            history.stop.set()
+            await history.task
     finally:
         runtime = application.bot_data.get("proxy_runtime")
         if isinstance(runtime, ProxyRuntime):
@@ -300,6 +309,10 @@ def _build_application(settings: Settings, proxy_url: str | None) -> App:
     user_settings_db_path = getattr(settings, "user_settings_db_path", None)
     if isinstance(user_settings_db_path, Path):
         application.bot_data["user_settings"] = UserSettingsStore(user_settings_db_path)
+        if os.getenv("MONITORING_ENABLED", "false").lower() == "true":
+            application.bot_data["history"] = History(
+                user_settings_db_path.with_name("monitoring.db")
+            )
     raw_concurrency = getattr(
         settings, "max_concurrent_downloads", DEFAULT_MAX_CONCURRENT_DOWNLOADS
     )

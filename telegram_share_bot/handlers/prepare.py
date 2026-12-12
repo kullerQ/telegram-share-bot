@@ -86,6 +86,7 @@ async def _prepare_inline_media(
     work_lease: MediaWorkLease | None = None
     keep_pending_for_retry = False
     trace = _SendTrace(uuid4().hex[:12], "inline", media_format, time_range, provider_for_log(url))
+    trace.history = context.application.bot_data.get("history")
     trace.event("start", source_url=url)
 
     missing = False
