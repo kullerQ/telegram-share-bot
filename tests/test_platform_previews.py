@@ -24,6 +24,12 @@ from telegram_share_bot.platforms.previews import (
 from telegram_share_bot.tiktok.source import SlideshowSource
 
 
+def _jpeg() -> httpx.Response:
+    return httpx.Response(
+        200, headers={"content-type": "image/jpeg"}, content=b"\xff\xd8\xff" + bytes(20)
+    )
+
+
 class TestPlatformPreviews(unittest.IsolatedAsyncioTestCase):
     async def _resolver(
         self,
@@ -32,7 +38,10 @@ class TestPlatformPreviews(unittest.IsolatedAsyncioTestCase):
         max_active_lookups: int = 4,
         photo_workers: int = 2,
     ) -> PreviewResolver:
-        transport = httpx.MockTransport(handler or (lambda _request: httpx.Response(200)))
+        def default(request: httpx.Request) -> httpx.Response:
+            return _jpeg() if request.url.host == "pbs.twimg.com" else httpx.Response(404)
+
+        transport = httpx.MockTransport(handler or default)
         client = httpx.AsyncClient(transport=transport)  # type: ignore[arg-type]
         resolver = PreviewResolver(
             max_active_lookups=max_active_lookups,
@@ -147,7 +156,7 @@ class TestPlatformPreviews(unittest.IsolatedAsyncioTestCase):
             preview = await _lookup_page_image("https://x.com/user/status/123", "x", client)
         self.assertEqual(
             preview,
-            Preview("https://pbs.twimg.com/ext_tw_video_thumb/123/cover.jpg?format=jpg&name=small"),
+            Preview("https://pbs.twimg.com/ext_tw_video_thumb/123/cover.jpg"),
         )
         self.assertIsNone(_trusted_image_url("http://127.0.0.1/image.jpg", "x"))
         self.assertIsNone(_trusted_image_url("https://evil.example/image.jpg", "x"))
@@ -209,7 +218,9 @@ class TestPlatformPreviews(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(preview, Preview("https://preview.redd.it/abc123.jpg", 640, 360))
 
     async def test_x_lookup_preserves_account_case_and_strips_tracking(self) -> None:
-        expected = Preview("https://pbs.twimg.com/ext_tw_video_thumb/example.jpg")
+        expected = Preview(
+            "https://pbs.twimg.com/ext_tw_video_thumb/example.jpg?format=jpg&name=small"
+        )
         resolver = await self._resolver()
         with patch(
             "telegram_share_bot.platforms.previews._lookup_page_image",
@@ -225,7 +236,9 @@ class TestPlatformPreviews(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_x_video_path_uses_canonical_post_for_preview(self) -> None:
-        expected = Preview("https://pbs.twimg.com/amplify_video_thumb/example.jpg")
+        expected = Preview(
+            "https://pbs.twimg.com/amplify_video_thumb/example.jpg?format=jpg&name=small"
+        )
         resolver = await self._resolver()
         with patch(
             "telegram_share_bot.platforms.previews._lookup_page_image",
@@ -255,6 +268,8 @@ class TestPlatformPreviews(unittest.IsolatedAsyncioTestCase):
         }
 
         def response(request: httpx.Request) -> httpx.Response:
+            if request.url.host == "pbs.twimg.com":
+                return _jpeg()
             self.assertEqual(request.url.host, "cdn.syndication.twimg.com")
             status_id = request.url.params["id"]
             image, width, height = thumbnails[status_id]
@@ -298,15 +313,88 @@ class TestPlatformPreviews(unittest.IsolatedAsyncioTestCase):
                     ),
                 )
 
+    async def test_avatar_only_page_uses_logo_and_never_fetches_avatar(self) -> None:
+        hosts = []
+
+        def response(request: httpx.Request) -> httpx.Response:
+            hosts.append(request.url.host)
+            if request.url.host == "x.com":
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/html"},
+                    text='<meta property="og:image" content="https://pbs.twimg.com/profile_images/a.jpg">',
+                )
+            return httpx.Response(404)
+
+        resolver = await self._resolver(response)
+        for _ in range(2):
+            self.assertIsNone(await resolver.resolve("https://x.com/user/status/123"))
+        self.assertEqual(hosts, ["cdn.syndication.twimg.com", "x.com", "api.fxtwitter.com"])
+
+    async def test_failed_resize_retries_original_and_caches_working_image(self) -> None:
+        original = "https://pbs.twimg.com/media/test.png?name=orig"
+        probes = []
+
+        def response(request: httpx.Request) -> httpx.Response:
+            if request.url.host == "cdn.syndication.twimg.com":
+                return httpx.Response(200, json={"photos": [{"url": original}]})
+            probes.append(str(request.url))
+            return _jpeg() if str(request.url) == original else httpx.Response(404)
+
+        resolver = await self._resolver(response)
+        for _ in range(2):
+            self.assertEqual(await resolver.resolve("https://x.com/u/status/1"), Preview(original))
+        self.assertEqual(
+            probes, ["https://pbs.twimg.com/media/test.png?format=jpg&name=small", original]
+        )
+
+    async def test_broken_image_uses_verified_post_attachment(self) -> None:
+        alternate = "https://pbs.twimg.com/other/valid.jpg"
+
+        def response(request: httpx.Request) -> httpx.Response:
+            if request.url.host == "cdn.syndication.twimg.com":
+                return httpx.Response(
+                    200, json={"photos": [{"url": "https://pbs.twimg.com/a.jpg"}]}
+                )
+            if request.url.host == "x.com":
+                return httpx.Response(403)
+            if request.url.host == "api.fxtwitter.com":
+                item = {"type": "video", "thumbnail_url": alternate}
+                status = {"type": "status", "id": "1", "media": {"all": [item]}}
+                return httpx.Response(200, json={"status": status})
+            if str(request.url) == alternate:
+                return _jpeg()
+            return httpx.Response(200, headers={"content-type": "image/jpeg"}, text="<html>")
+
+        resolver = await self._resolver(response)
+        self.assertEqual(await resolver.resolve("https://x.com/u/status/1"), Preview(alternate))
+
+    async def test_image_probe_timeout_cannot_cache_an_unverified_preview(self) -> None:
+        probes = 0
+
+        async def response(request: httpx.Request) -> httpx.Response:
+            nonlocal probes
+            if request.url.host == "www.instagram.com":
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/html"},
+                    text='<meta property="og:image" content="https://cdninstagram.com/test.jpg">',
+                )
+            probes += 1
+            await asyncio.sleep(1)
+            return _jpeg()
+
+        resolver = await self._resolver(response)
+        with patch("telegram_share_bot.platforms.previews._LOOKUP_TIMEOUT_SECONDS", 0.05):
+            for _ in range(2):
+                self.assertIsNone(await resolver.resolve("https://www.instagram.com/p/example/"))
+        self.assertEqual(probes, 1)
+
     async def test_x_syndication_rejects_untrusted_media_thumbnail(self) -> None:
         resolver = await self._resolver(
             lambda _request: httpx.Response(
                 200,
-                json={
-                    "mediaDetails": [
-                        {"media_url_https": "https://evil.example/thumbnail.jpg"}
-                    ]
-                },
+                json={"mediaDetails": [{"media_url_https": "https://evil.example/thumbnail.jpg"}]},
             )
         )
         with patch(
@@ -363,6 +451,8 @@ class TestPlatformPreviews(unittest.IsolatedAsyncioTestCase):
 
         async def response(_request: httpx.Request) -> httpx.Response:
             nonlocal active, peak, request_count
+            if _request.url.host == "pbs.twimg.com":
+                return _jpeg()
             active += 1
             request_count += 1
             peak = max(peak, active)
