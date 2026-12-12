@@ -27,6 +27,7 @@ from telegram.request import HTTPXRequest
 
 from telegram_share_bot import strings
 from telegram_share_bot.admin import Panel, owners
+from telegram_share_bot.alerts import Alerts, PollHealth
 from telegram_share_bot.config import (
     DEFAULT_MAX_CONCURRENT_DOWNLOADS,
     DEFAULT_UPLOAD_TIMEOUT_SECONDS,
@@ -194,6 +195,9 @@ async def _post_init(application: App) -> None:
     history = application.bot_data.get("history")
     if isinstance(history, History):
         history.task = asyncio.create_task(history.run(), name="monitoring-history")
+    alerts = application.bot_data.get("alerts")
+    if isinstance(alerts, Alerts):
+        alerts.task = asyncio.create_task(alerts.run(application.bot), name="monitoring-alerts")
     media_cache = application.bot_data.get("media_cache")
     if isinstance(media_cache, MediaCache):
         await _maintain_media_cache(media_cache)
@@ -230,6 +234,9 @@ async def _shutdown_resources(application: App) -> None:
 
 async def _post_shutdown(application: App) -> None:
     try:
+        alerts = application.bot_data.get("alerts")
+        if isinstance(alerts, Alerts):
+            await alerts.close()
         panel = application.bot_data.get("admin_panel")
         if isinstance(panel, Panel):
             logging.getLogger("telegram_share_bot").removeHandler(panel.events)
@@ -281,6 +288,7 @@ def _build_application(settings: Settings, proxy_url: str | None) -> App:
     except (TypeError, ValueError):
         upload_timeout = float(DEFAULT_UPLOAD_TIMEOUT_SECONDS)
 
+    poll = PollHealth()
     application: App = (
         Application.builder()
         .token(settings.bot_token)
@@ -304,7 +312,7 @@ def _build_application(settings: Settings, proxy_url: str | None) -> App:
                 read_timeout=30.0,
                 write_timeout=20.0,
                 pool_timeout=5.0,
-                httpx_kwargs={"trust_env": False},
+                httpx_kwargs={"trust_env": False, "event_hooks": {"response": [poll.response]}},
             )
         )
         .post_init(_post_init)
@@ -325,6 +333,8 @@ def _build_application(settings: Settings, proxy_url: str | None) -> App:
             if admins:
                 panel = Panel(admins, history)
                 application.bot_data["admin_panel"] = panel
+                if os.getenv("MONITORING_ALERTS", "true").lower() == "true":
+                    application.bot_data["alerts"] = Alerts(panel, poll)
                 application.add_handler(
                     CommandHandler("admin", panel.open, filters=filters.ChatType.PRIVATE)
                 )

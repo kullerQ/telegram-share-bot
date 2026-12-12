@@ -242,3 +242,9 @@ Set `ADMIN_USER_IDS` to a comma-separated list of numeric Telegram user IDs and 
 Use Requests or Issues, filter by provider, then tap a number for the source and stage timeline. Archive browses UTC dates within retained history. Statistics covers today, seven days or 30 days. System reports disk space, storage health and the latest 100 warning and error locations since startup. It omits free-form messages and exception text. Live activity updates on changes for five minutes and supports pause and resume. Panels expire after 15 minutes or when replaced. Close clears the panel. Telegram can retain old messages after expiry. Open diagnostics only on trusted devices.
 
 Monitoring is read-only. Protected messages reduce forwarding, but anyone with access to the authorized Telegram account may read them. Access attempts are logged separately under the admin audit logger without account IDs. No raw file or shell access is exposed.
+
+### Incident alerts
+
+With administrators configured, alerts default to enabled. Set `MONITORING_ALERTS=false` to disable them. Each administrator must first open the bot privately. Alerts go only to those accounts, without source links or message text. A provider incident opens after `ALERT_FAILURE_COUNT` failures (default 5, maximum 100) within ten minutes and resolves after three consecutive successful sends. Errors are grouped over ten minutes. Unclean restarts, an unavailable history database, free space below 512 MiB, sustained queueing and a minute without successful Telegram polling are also monitored. Recovery is reported when a condition clears.
+
+Enable `ALERT_DAILY_SUMMARY=true` for a summary of the previous UTC day at midnight. Notifications are best effort. A stopped process cannot report itself until restart, and Telegram outages may delay delivery. The bounded in-memory notification backlog and open incidents reset on restart.
