@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from telegram_share_bot.diagnostics import record
 from telegram_share_bot.media.models import DownloadError, MediaFormat
 from telegram_share_bot.media.network import GuardedAsyncHTTPTransport
 from telegram_share_bot.platforms.urls import has_url_credentials, x_target
@@ -116,6 +117,7 @@ async def _lookup(c: httpx.AsyncClient, post_id: str, language: str) -> dict[str
     url = "https://api.fxtwitter.com/2/status/" + post_id
     async with c.stream("GET", url, params={"lang": language} if language else {}) as response:
         if response.status_code == 404:
+            record("FxEmbed: post lookup HTTP 404")
             raise DownloadError(UNAVAILABLE)
         response.raise_for_status()
         payload = bytearray()

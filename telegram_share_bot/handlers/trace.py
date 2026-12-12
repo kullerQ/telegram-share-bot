@@ -18,7 +18,7 @@ from telegram_share_bot.media.models import (
     VideoUnavailableError,
 )
 from telegram_share_bot.monitoring import ERRORS, TERMINAL, Event, History
-from telegram_share_bot.platforms.urls import media_source_for_log
+from telegram_share_bot.platforms.urls import media_source_for_log, x_target
 from telegram_share_bot.storage.media_cache import CachedMedia
 
 logger = logging.getLogger("telegram_share_bot.handlers")
@@ -111,6 +111,15 @@ class _SendTrace:
             details += f" {self.result}"
         if source_url:
             self.source = media_source_for_log(source_url)[:512]
+            if self.source.startswith(("https://", "http://")):
+                target = x_target(source_url)
+                if target and target[2]:
+                    base = (
+                        self.source
+                        if "/status/" in self.source
+                        else f"https://x.com/i/status/{target[0]}"
+                    )
+                    self.source = f"{base}/{target[1]}/{target[2]}"[:512]
         if self.history is not None:
             elapsed = time.monotonic() - self.started_at
             timing = f" ({stage_seconds}s)" if stage_started_at is not None else ""

@@ -20,7 +20,7 @@ from telegram_share_bot.config import (
     DEFAULT_MAX_MEDIA_DURATION_SECONDS,
     DEFAULT_SLIDESHOW_IMAGES_LOOP,
 )
-from telegram_share_bot.diagnostics import record, selection
+from telegram_share_bot.diagnostics import extraction_reason, record, selection
 from telegram_share_bot.media.clips import (
     _download_ranges_param,
     _download_youtube_hls_clip,
@@ -212,18 +212,27 @@ def _download_sync(
                         or not missing_video(url, exc)
                     ):
                         raise
-                    return download_x_media(
-                        url,
-                        work_dir,
-                        media_format=media_format,
-                        quality=quality_policy,
-                        max_file_bytes=max_file_bytes,
-                        source_limit=source_limit,
-                        max_duration=max_media_duration_seconds,
-                        deadline=deadline,
-                        abort=abort_event,
-                        on_optimizing=on_optimizing,
-                    )
+                    reason = extraction_reason(exc.__cause__ or exc.__context__)
+                    record(f"yt-dlp: {reason or 'missing X video'}")
+                    record("FxEmbed fallback: started")
+                    try:
+                        recovered = download_x_media(
+                            url,
+                            work_dir,
+                            media_format=media_format,
+                            quality=quality_policy,
+                            max_file_bytes=max_file_bytes,
+                            source_limit=source_limit,
+                            max_duration=max_media_duration_seconds,
+                            deadline=deadline,
+                            abort=abort_event,
+                            on_optimizing=on_optimizing,
+                        )
+                    except Exception:
+                        record("FxEmbed fallback: failed")
+                        raise
+                    record(f"FxEmbed fallback: recovered {recovered.kind.value}")
+                    return recovered
                 info = _pick_info(extracted)
                 record(
                     f"yt-dlp metadata: {time.monotonic() - metadata_started_at:.2f}s, "

@@ -4,9 +4,12 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 from telegram.error import BadRequest
+from yt_dlp.utils import DownloadError as YError
+from yt_dlp.utils import ExtractorError
 
 from telegram_share_bot.diagnostics import (
     Diagnostics,
@@ -15,10 +18,62 @@ from telegram_share_bot.diagnostics import (
     selection,
     worker_scope,
 )
+from telegram_share_bot.handlers.trace import _SendTrace
+from telegram_share_bot.media.models import DownloadedMedia, DownloadError, MediaFormat, MediaKind
+from telegram_share_bot.media.transfer import _download_sync
 from telegram_share_bot.monitoring import DAY, Event, History
 
 
 class DiagnosticTests(unittest.IsolatedAsyncioTestCase):
+    def test_x_source_preserves_only_public_attachment(self):
+        for suffix in ("video/2", "photo/1"):
+            trace = _SendTrace("op", "inline", MediaFormat.VIDEO, None, "twitter")
+            url = f"https://twitter.com/demo/status/123/{suffix}"
+            trace.event("start", source_url=url + "?s=20")
+            self.assertEqual(trace.source, f"https://x.com/demo/status/123/{suffix}")
+            trace.event("start", source_url=url + "?sig=secret")
+            self.assertEqual(trace.source, "<redacted-url>")
+
+    def test_extraction_facts_on_recovery_and_failure(self):
+        def missing(*args):
+            raise YError("private") from ExtractorError("Video #1 is unavailable", expected=True)
+
+        for failed in (False, True):
+            data = Diagnostics()
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                worker_scope(data),
+                patch("telegram_share_bot.media.transfer.is_safe_media_url", return_value=True),
+                patch(
+                    "telegram_share_bot.media.transfer._extract_info_cached", side_effect=missing
+                ),
+                patch("telegram_share_bot.media.transfer.download_x_media") as fallback,
+            ):
+                if failed:
+                    fallback.side_effect = DownloadError("private")
+                else:
+                    fallback.return_value = DownloadedMedia(
+                        Path(tmp) / "media", "private", MediaKind.VIDEO, 5
+                    )
+                try:
+                    _download_sync("https://x.com/demo/status/123/video/1", Path(tmp), 1000000, 30)
+                except DownloadError:
+                    self.assertTrue(failed)
+                    report = data.finish(True)
+                else:
+                    self.assertFalse(failed)
+                    report = data.finish(False)
+                self.assertIn("yt-dlp: video #1 unavailable", report)
+                self.assertIn(
+                    "FxEmbed fallback: failed" if failed else "FxEmbed fallback: recovered video",
+                    report,
+                )
+                self.assertNotIn("private", report)
+        self.assertNotIn(
+            "secret",
+            exception_details(ExtractorError("Video #1 is unavailable secret", expected=True)),
+        )
+
     def test_external_failures_use_fixed_categories_only(self):
         request = httpx.Request("GET", "https://example.com/private?sig=secret")
         exc = httpx.HTTPStatusError("secret", request=request, response=httpx.Response(403))
