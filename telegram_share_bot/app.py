@@ -26,6 +26,7 @@ from telegram.ext import (
 from telegram.request import HTTPXRequest
 
 from telegram_share_bot import strings
+from telegram_share_bot.admin import Panel, owners
 from telegram_share_bot.config import (
     DEFAULT_MAX_CONCURRENT_DOWNLOADS,
     DEFAULT_UPLOAD_TIMEOUT_SECONDS,
@@ -187,6 +188,9 @@ async def _post_init(application: App) -> None:
 
     if isinstance(settings, Settings):
         await _validate_storage_chat(application, settings)
+    panel = application.bot_data.get("admin_panel")
+    if isinstance(panel, Panel):
+        logging.getLogger("telegram_share_bot").addHandler(panel.events)
     history = application.bot_data.get("history")
     if isinstance(history, History):
         history.task = asyncio.create_task(history.run(), name="monitoring-history")
@@ -226,6 +230,11 @@ async def _shutdown_resources(application: App) -> None:
 
 async def _post_shutdown(application: App) -> None:
     try:
+        panel = application.bot_data.get("admin_panel")
+        if isinstance(panel, Panel):
+            logging.getLogger("telegram_share_bot").removeHandler(panel.events)
+            for session in panel.sessions.values():
+                session.stop()
         await _shutdown_resources(application)
         history = application.bot_data.get("history")
         if isinstance(history, History) and history.task:
@@ -309,10 +318,17 @@ def _build_application(settings: Settings, proxy_url: str | None) -> App:
     user_settings_db_path = getattr(settings, "user_settings_db_path", None)
     if isinstance(user_settings_db_path, Path):
         application.bot_data["user_settings"] = UserSettingsStore(user_settings_db_path)
-        if os.getenv("MONITORING_ENABLED", "false").lower() == "true":
-            application.bot_data["history"] = History(
-                user_settings_db_path.with_name("monitoring.db")
-            )
+        admins = owners()
+        if admins or os.getenv("MONITORING_ENABLED", "false").lower() == "true":
+            history = History(user_settings_db_path.with_name("monitoring.db"))
+            application.bot_data["history"] = history
+            if admins:
+                panel = Panel(admins, history)
+                application.bot_data["admin_panel"] = panel
+                application.add_handler(
+                    CommandHandler("admin", panel.open, filters=filters.ChatType.PRIVATE)
+                )
+                application.add_handler(CallbackQueryHandler(panel.callback, pattern=r"^adm:"))
     raw_concurrency = getattr(
         settings, "max_concurrent_downloads", DEFAULT_MAX_CONCURRENT_DOWNLOADS
     )

@@ -186,7 +186,9 @@ async def _prepare_inline_media(
         # Try direct URL import via Telegram first (fastest, zero local upload bandwidth).
         # Skip for clips — that path would send the whole video.
         queue_started_at = time.monotonic()
+        trace.event("queued")
         work_lease = await _acquire_download_slot(context, settings.download_timeout_seconds)
+        trace.event("preparing")
         if time.monotonic() - queue_started_at >= 0.1:
             trace.event("queue", stage_started_at=queue_started_at)
         if (
@@ -280,6 +282,7 @@ async def _prepare_inline_media(
         if inline_message_id in _cancelled_set(context):
             return
         download_started_at = time.monotonic()
+        trace.event("downloading")
         media = await download_media(
             x_snapshot=post,
             url=url,
@@ -312,6 +315,7 @@ async def _prepare_inline_media(
         )
         if missing:
             return
+        trace.event("uploading")
         upload_started_at = time.monotonic()
         try:
             file_id, title, kind, video_height = await _upload_for_file_id(
