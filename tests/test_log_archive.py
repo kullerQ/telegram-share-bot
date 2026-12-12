@@ -10,6 +10,16 @@ from telegram_share_bot.log_archive import ArchiveHandler
 
 
 class ArchiveTests(unittest.TestCase):
+    def test_creates_active_file_before_first_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bot.log"
+            handler = ArchiveHandler(path)
+            try:
+                self.assertTrue(path.is_file())
+                self.assertEqual(path.read_bytes(), b"")
+            finally:
+                handler.close()
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
