@@ -654,7 +654,7 @@ class TestCacheFallback(unittest.IsolatedAsyncioTestCase):
             ),
             patch("telegram_share_bot.handlers.prepare.download_media", download_mock),
             patch("telegram_share_bot.handlers.prepare._upload_for_file_id", upload_mock),
-            self.assertLogs("telegram_share_bot.handlers", level="INFO") as captured,
+            self.assertLogs("telegram_share_bot.handlers", level="DEBUG") as captured,
         ):
             await _prepare_inline_media(
                 context,

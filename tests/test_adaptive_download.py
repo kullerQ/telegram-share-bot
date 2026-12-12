@@ -308,7 +308,7 @@ class TestYoutubeHlsClip(unittest.TestCase):
                     side_effect=fake_ffmpeg,
                 ),
             ):
-                with self.assertLogs("telegram_share_bot.media.clips", level="INFO") as logs:
+                with self.assertLogs("telegram_share_bot.media.clips", level="DEBUG") as logs:
                     media = _download_sync(
                         "https://youtu.be/example1234",
                         Path(tmp),
@@ -872,7 +872,7 @@ class TestMeasuredFallback(unittest.TestCase):
                     ),
                 ),
             ):
-                with self.assertLogs("telegram_share_bot.media.transfer", level="INFO") as logs:
+                with self.assertLogs("telegram_share_bot.media.transfer", level="DEBUG") as logs:
                     media = _download_sync(
                         "https://youtube.com/watch?v=example",
                         root,
@@ -1177,7 +1177,7 @@ class TestVideoOptimization(unittest.TestCase):
             def notice() -> None:
                 notices.append(True)
 
-            with self.assertLogs("telegram_share_bot.media.transcode", level="INFO") as logs:
+            with self.assertLogs("telegram_share_bot.media.transcode", level="DEBUG") as logs:
                 with (
                     patch("telegram_share_bot.media.transfer.shutil.which", return_value="ffmpeg"),
                     patch(

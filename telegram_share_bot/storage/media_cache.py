@@ -718,4 +718,4 @@ class MediaCache:
         except _CacheUnavailable:
             return
         if removed:
-            logger.info("Evicted %s from media cache", safe_url_for_log(key))
+            logger.debug("Evicted %s from media cache", safe_url_for_log(key))

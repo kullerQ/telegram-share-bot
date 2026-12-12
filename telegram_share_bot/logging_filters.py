@@ -137,6 +137,11 @@ def configure_logging(
     """Configure root logging with Telegram secret redaction and optional file logging."""
     root = logging.getLogger()
     root.setLevel(level)
+    # Keep Telegram update payloads and HTTP internals out of diagnostic mode.
+    mode = os.getenv("LOG_LEVEL", "INFO").strip().upper()
+    logging.getLogger("telegram_share_bot").setLevel(
+        logging.DEBUG if mode == "DEBUG" else level
+    )
 
     formatter = RedactTelegramBotUrlFormatter(
         fmt="%(asctime)s %(levelname)s %(name)s: %(message)s"

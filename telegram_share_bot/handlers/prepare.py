@@ -301,6 +301,7 @@ async def _prepare_inline_media(
             work_lease=work_lease,
             on_worker_registered=register_worker,
         )
+        trace.describe(media)
         trace.event("download", stage_started_at=download_started_at)
         if inline_message_id in _cancelled_set(context):
             return
@@ -417,6 +418,8 @@ async def _prepare_inline_media(
     finally:
         if missing:
             trace.event("stopped", failure="inline_message_unavailable")
+        elif not trace.finished:
+            trace.event("cancelled")
         if missing or not keep_pending_for_retry:
             _pending_map(context).pop(result_id, None)
         if media is not None:

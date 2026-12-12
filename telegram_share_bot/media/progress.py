@@ -88,7 +88,7 @@ class TransferMonitor:
         if isinstance(total_bytes, (int, float)):
             projected = _projected_transfer_seconds(elapsed, int(downloaded), int(total_bytes))
             if projected is not None:
-                self.logger.info(
+                self.logger.debug(
                     "Video transfer estimate: projected=%.1fs target=%ds",
                     projected,
                     self.max_estimated_download_seconds,

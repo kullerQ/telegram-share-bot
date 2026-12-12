@@ -212,7 +212,7 @@ def _download_sync(
                 if effective_range is None:
                     ensure_full_media_duration(info.get("duration"), max_media_duration_seconds)
                 if is_clip:
-                    logger.info(
+                    logger.debug(
                         "Clip metadata resolved in %.1fs (%s) for %s",
                         time.monotonic() - metadata_started_at,
                         "cache" if from_cache else "source",
@@ -297,7 +297,7 @@ def _download_sync(
                         None,
                     )
                     if estimate is not None and estimate > source_limit:
-                        logger.info(
+                        logger.debug(
                             "Selected source exceeds download bound: "
                             "format=%s estimated_bytes=%d limit_bytes=%d",
                             selector,
@@ -331,7 +331,7 @@ def _download_sync(
                                         ),
                                     )
                                     break
-                        logger.info(
+                        logger.debug(
                             "Video format attempt started: "
                             "format=%s quality=%s estimated_bytes=%s range=%s",
                             selector,
@@ -342,7 +342,7 @@ def _download_sync(
                             else "full",
                         )
                     if effective_range is not None:
-                        logger.info(
+                        logger.debug(
                             "Clip transfer started: format=%s estimated_bytes=%s range=%s",
                             selector,
                             estimate if estimate is not None else "unknown",
@@ -359,7 +359,7 @@ def _download_sync(
                                 and not refreshed
                                 and _looks_like_stale_cdn_url(download_exc)
                             ):
-                                logger.info(
+                                logger.debug(
                                     "Cached extract stale for %s; refreshing before retry",
                                     safe_url_for_log(url),
                                 )
@@ -420,7 +420,7 @@ def _download_sync(
                                 )
                                 path = prepared_video.path
                             if is_clip:
-                                logger.info(
+                                logger.debug(
                                     "Clip transfer and processing took %.1fs for %s",
                                     time.monotonic() - monitor.transfer_started_at,
                                     safe_url_for_log(url),
@@ -460,7 +460,7 @@ def _download_sync(
                     except (yt_dlp.utils.DownloadError, DownloadError) as exc:
                         last_error = exc
                         if monitor.slow_source.is_set():
-                            logger.info(
+                            logger.debug(
                                 "Video format %s exceeded the %ds estimated download target; "
                                 "trying a lower quality",
                                 selector,
@@ -540,7 +540,7 @@ def _download_sync(
         cleanup_work_dir()
         message = str(exc).split("\n")[-1].strip() or strings.DOWNLOAD_FAILED_GENERIC
         if media_format is MediaFormat.AUDIO and _is_audio_unavailable_error(message):
-            logger.info("No compatible audio stream available for %s", safe_url_for_log(url))
+            logger.debug("No compatible audio stream available for %s", safe_url_for_log(url))
             raise DownloadError(strings.AUDIO_UNAVAILABLE) from exc
         logger.warning(
             "yt-dlp download error for %s: %s", safe_url_for_log(url), type(exc).__name__
@@ -558,7 +558,7 @@ def _download_sync(
         cleanup_work_dir()
         message = str(exc).split("\n")[-1].strip() or strings.DOWNLOAD_FAILED_GENERIC
         if media_format is MediaFormat.AUDIO and _is_audio_unavailable_error(message):
-            logger.info("No compatible audio stream available for %s", safe_url_for_log(url))
+            logger.debug("No compatible audio stream available for %s", safe_url_for_log(url))
             raise DownloadError(strings.AUDIO_UNAVAILABLE) from exc
         logger.warning("Download failed for %s: %s", safe_url_for_log(url), type(exc).__name__)
         retryable = _is_transient_download_error(message)

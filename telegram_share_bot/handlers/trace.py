@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from telegram_share_bot import strings
 from telegram_share_bot.media.models import (
+    DownloadedMedia,
     DownloadError,
     MediaFormat,
     TimeRange,
@@ -29,6 +30,21 @@ class _SendTrace:
     started_at: float = field(default_factory=time.monotonic)
     cache_outcome: str = "miss"
 
+    finished: bool = False
+    result: str = ""
+
+    def describe(self, media: DownloadedMedia) -> None:
+        fields = []
+        try:
+            fields.append(f"bytes={media.path.stat().st_size}")
+        except OSError:
+            pass
+        if media.width and media.height:
+            fields.append(f"resolution={media.width}x{media.height}")
+        if media.duration:
+            fields.append(f"duration_s={media.duration}")
+        self.result = " ".join(fields)
+
     def event(
         self,
         stage: str,
@@ -45,30 +61,44 @@ class _SendTrace:
     ) -> None:
         """Include only a sanitized source on the initial send event."""
         stage_seconds = (
-            f"{time.monotonic() - stage_started_at:.1f}"
-            if stage_started_at is not None
-            else "-"
+            f"{time.monotonic() - stage_started_at:.1f}" if stage_started_at is not None else "-"
         )
+        terminal = stage in {
+            "complete",
+            "cancelled",
+            "denied",
+            "failed",
+            "cache_send_failed",
+            "stopped",
+        }
+        if self.finished:
+            return
+        self.finished = terminal
+        if not terminal and stage != "start" and level == logging.INFO:
+            level = logging.DEBUG
         geometry = ""
         if local_width is not None or local_height is not None:
             geometry = (
                 f" local_width={local_width} local_height={local_height}"
                 f" telegram_width={telegram_width} telegram_height={telegram_height}"
             )
+        details = f"send op={self.operation_id} provider={self.provider} route={self.route} "
+        details += f"format={self.media_format.value} scope={'clip' if self.time_range else 'full'}"
+        details += f" stage={stage}"
+        if stage != "start":
+            details += (
+                f" elapsed_s={time.monotonic() - self.started_at:.1f} cache={self.cache_outcome}"
+            )
+        if stage_started_at is not None:
+            details += f" stage_s={stage_seconds}"
+        if failure != "none":
+            details += f" failure={failure}"
+        if terminal and self.result:
+            details += f" {self.result}"
         logger.log(
             level,
-            "send op=%s provider=%s route=%s format=%s scope=%s stage=%s elapsed_s=%.1f "
-            "stage_s=%s cache=%s failure=%s%s",
-            self.operation_id,
-            self.provider,
-            self.route,
-            self.media_format.value,
-            "clip" if self.time_range is not None else "full",
-            stage,
-            time.monotonic() - self.started_at,
-            stage_seconds,
-            self.cache_outcome,
-            failure,
+            "%s%s",
+            details,
             geometry,
             exc_info=exc_info,
             extra={"media_source": media_source_for_log(source_url)} if source_url else None,

@@ -256,7 +256,7 @@ def cleanup_stale_downloads(
         if mtime >= cutoff:
             continue
         try:
-            logger.info("Removing stale download directory: %s", child.name)
+            logger.debug("Removing stale download directory: %s", child.name)
             _cleanup_dir(child)
         except OSError:
             logger.debug("Could not remove stale download directory", exc_info=True)
