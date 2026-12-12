@@ -12,9 +12,10 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from html import escape
 from typing import Any
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from telegram.constants import ChatType
 from telegram.error import BadRequest, TelegramError
 from telegram.ext import ContextTypes
@@ -25,6 +26,29 @@ audit = logging.getLogger("telegram_share_bot.admin.audit")
 Button = tuple[str, str]
 Rows = list[list[Button]]
 HOME = ("← Overview", "home")
+
+
+def code_block(text: str) -> str:
+    return f"<pre>{escape(text, quote=False)}</pre>"
+
+
+def copy_button(text: str, label: str = "Copy") -> InlineKeyboardButton:
+    return InlineKeyboardButton(label, copy_text=CopyTextButton(text))
+
+
+def formatted(key: str, text: str) -> str:
+    if key.startswith(("list:", "warnings:")) or key == "live":
+        title, _, entries = text.partition("\n\n")
+        return (
+            escape(title) + "\n\n" + "\n".join(code_block(entry) for entry in entries.split("\n\n"))
+        )
+    if key.startswith("op:"):
+        details, _, timeline = text.partition("\n\nDiagnostics · elapsed since start\n")
+        if timeline:
+            return (
+                escape(details) + "\n\nDiagnostics · elapsed since start\n" + code_block(timeline)
+            )
+    return escape(text)
 
 
 def owners() -> frozenset[int]:
@@ -57,17 +81,25 @@ class Session:
     back: str = "home"
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
-    def keyboard(self, rows: Rows) -> InlineKeyboardMarkup:
+    def keyboard(self, rows: Rows, text: str = "") -> InlineKeyboardMarkup:
         self.actions = {key for row in rows for _, key in row}
-        return InlineKeyboardMarkup(
+        keyboard = [
             [
-                [
-                    InlineKeyboardButton(label, callback_data=f"adm:{self.token}:{key}")
-                    for label, key in row
-                ]
-                for row in rows
+                InlineKeyboardButton(label, callback_data=f"adm:{self.token}:{key}")
+                for label, key in row
             ]
-        )
+            for row in rows
+        ]
+        if text:
+            if len(text) <= 256:
+                button = copy_button(text)
+            else:
+                self.actions.add("copy")
+                button = InlineKeyboardButton(
+                    "Send copyable code block", callback_data=f"adm:{self.token}:copy"
+                )
+            keyboard.insert(max(0, len(keyboard) - 1), [button])
+        return InlineKeyboardMarkup(keyboard)
 
     def stop(self) -> None:
         if self.live:
@@ -190,7 +222,7 @@ class Panel:
             return (
                 "Live activity · UTC · 5 min\n\n"
                 + ("\n\n".join(map(summary, items)) or "No recent requests"),
-                [[("Pause", "pause"), ("Stop", "home")]],
+                [[("Pause", "pause"), HOME]],
             )
         if key.startswith("op:"):
             op = key.split(":")[1]
@@ -273,9 +305,13 @@ class Panel:
             await bot.edit_message_text(
                 chat_id=user,
                 message_id=s.message,
-                text=text,
+                text=formatted(key, text),
+                parse_mode="HTML",
                 disable_web_page_preview=True,
-                reply_markup=s.keyboard(rows),
+                reply_markup=s.keyboard(
+                    rows,
+                    text if key not in {"home", "close"} and not key.startswith("filter:") else "",
+                ),
             )
         except BadRequest as exc:
             if "message is not modified" not in str(exc).lower():
@@ -320,11 +356,23 @@ class Panel:
         async with s.lock:
             if self.sessions.get(user) is not s or key not in s.actions:
                 return
-            s.stop()
             audit.info("Monitoring view %s", key.split(":")[0])
+            # Use the exact snapshot the admin tapped, even if live data has advanced.
+            displayed = q.message.text if isinstance(q.message, Message) else None
+            if key == "copy":
+                if displayed:
+                    await context.bot.send_message(
+                        chat_id=user,
+                        text=code_block(displayed),
+                        parse_mode="HTML",
+                        protect_content=False,
+                        disable_notification=True,
+                    )
+                return
+            s.stop()
             if key == "pause":
                 await q.edit_message_reply_markup(
-                    reply_markup=s.keyboard([[("Resume", "live"), HOME]])
+                    reply_markup=s.keyboard([[("Resume", "live"), HOME]], displayed or "")
                 )
                 return
             await self.refresh(context.bot, user, s, key)

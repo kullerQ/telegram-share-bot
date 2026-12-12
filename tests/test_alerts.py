@@ -48,6 +48,8 @@ class AlertTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kwargs["chat_id"], 42)
         self.assertNotIn("sensitive", kwargs["text"])
         self.assertTrue(kwargs["protect_content"])
+        self.assertIn("<pre>", kwargs["text"])
+        self.assertIn("failures", kwargs["reply_markup"].inline_keyboard[0][0].copy_text.text)
         self.assertEqual(len(self.alerts.outbox[42]), 1)
 
     async def test_poll_recovery_and_clean_shutdown(self):

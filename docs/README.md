@@ -241,6 +241,8 @@ Set `ADMIN_USER_IDS` to a comma-separated list of numeric Telegram user IDs and 
 
 Use Requests or Issues, filter by provider, then tap a number for the source and stage timeline. Archive browses UTC dates within retained history. Statistics covers today, seven days or 30 days. System reports disk space, storage health and the latest 100 warning and error locations since startup. It omits free-form messages and exception text. Live activity updates on changes for five minutes and supports pause and resume. Panels expire after 15 minutes or when replaced. Close clears the panel. Telegram can retain old messages after expiry. Open diagnostics only on trusted devices.
 
+Use **← Overview** to leave live activity, including while paused. Short reports and alerts have a **Copy** button. For longer reports, **Send copyable code block** sends the visible page as a separate, unprotected message to your private chat. It can be copied or forwarded and remains after closing the panel. Check for source links before sharing.
+
 Monitoring is read-only. Protected messages reduce forwarding, but anyone with access to the authorized Telegram account may read them. Access attempts are logged separately under the admin audit logger without account IDs. No raw file or shell access is exposed.
 
 ### Incident alerts
