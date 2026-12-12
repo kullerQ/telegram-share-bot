@@ -555,6 +555,9 @@ async def _send_media_to_chat(
                     read_timeout=timeout,
                     write_timeout=timeout,
                 )
+        except BadRequest:
+            # BadRequest inherits NetworkError but confirms that this upload was rejected.
+            raise
         except NetworkError as exc:
             last_error = exc
             if attempt >= _UPLOAD_MAX_ATTEMPTS:

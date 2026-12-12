@@ -109,6 +109,7 @@ DIRECT_CACHED_SEND_FAILED = (
 DIRECT_UPLOAD_FAILED = (
     "Could not upload the media to Telegram (network error). Please try again."
 )
+DIRECT_UPLOAD_REJECTED = "Telegram rejected this media upload. Try a different format or link."
 DIRECT_CLIP_PROMPT = (
     "YouTube time range detected ({range_label}).\n"
     "Choose clip or full video:"
@@ -177,6 +178,7 @@ INLINE_CHOSEN_DOWNLOAD_FAILED = "Download failed."
 INLINE_CHOSEN_UPLOAD_FAILED = (
     "Could not upload the media to Telegram (network error). Please try again."
 )
+INLINE_CHOSEN_UPLOAD_REJECTED = DIRECT_UPLOAD_REJECTED
 INLINE_CHOSEN_CACHED_SEND_FAILED = (
     "Telegram could not send the saved media just now. Tap Try again to retry."
 )

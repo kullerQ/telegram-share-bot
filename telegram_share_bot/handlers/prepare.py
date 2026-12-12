@@ -295,9 +295,17 @@ async def _prepare_inline_media(
             reply_markup=_cancel_keyboard(result_id),
         )
         upload_started_at = time.monotonic()
-        file_id, title, kind, video_height = await _upload_for_file_id(
-            context, settings, media, trace=trace
-        )
+        try:
+            file_id, title, kind, video_height = await _upload_for_file_id(
+                context, settings, media, trace=trace
+            )
+        except BadRequest:
+            trace.event("failed", failure="upload_rejected", level=logging.WARNING)
+            await _edit_inline_text(
+                context, inline_message_id, strings.INLINE_CHOSEN_UPLOAD_REJECTED,
+                reply_markup=_EMPTY_KEYBOARD,
+            )
+            return
         trace.event("upload", stage_started_at=upload_started_at)
         await cache.set(
             url=url,

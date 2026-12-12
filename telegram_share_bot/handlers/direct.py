@@ -592,16 +592,21 @@ async def _run_direct_download(
         trace.event("download", stage_started_at=download_started_at)
         await _edit_direct_progress(status_message, strings.DIRECT_UPLOADING)
         upload_started_at = time.monotonic()
-        sent_msg = await _send_media_to_chat(
-            context,
-            chat_id,
-            media,
-            settings=settings,
-            custom_caption=custom_caption,
-            preferences=preferences,
-            original_url=url,
-            trace=trace,
-        )
+        try:
+            sent_msg = await _send_media_to_chat(
+                context,
+                chat_id,
+                media,
+                settings=settings,
+                custom_caption=custom_caption,
+                preferences=preferences,
+                original_url=url,
+                trace=trace,
+            )
+        except BadRequest:
+            trace.event("failed", failure="upload_rejected", level=logging.WARNING)
+            await _edit_direct_status(status_message, strings.DIRECT_UPLOAD_REJECTED)
+            return
         trace.event("upload", stage_started_at=upload_started_at)
         file_id, result_kind = _file_id_and_kind_from_message(sent_msg)
         await cache.set(
