@@ -547,7 +547,9 @@ async def _run_direct_download(
         user_lease.track_worker(context, worker)
 
     try:
+        trace.event("queued")
         work_lease = await _acquire_download_slot(context, settings.download_timeout_seconds)
+        trace.event("preparing")
         # Direct URL import skips clips (would fetch the whole video).
         if (
             time_range is None
@@ -621,6 +623,7 @@ async def _run_direct_download(
                 future.result(timeout=5)
 
         download_started_at = time.monotonic()
+        trace.event("downloading")
         media = await download_media(
             x_snapshot=post,
             url=url,
@@ -646,6 +649,7 @@ async def _run_direct_download(
         trace.describe(media)
         trace.event("download", stage_started_at=download_started_at)
         await _edit_direct_progress(status_message, strings.DIRECT_UPLOADING)
+        trace.event("uploading")
         upload_started_at = time.monotonic()
         try:
             sent_msg = await _send_media_to_chat(

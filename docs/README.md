@@ -234,3 +234,11 @@ This setting controls the running bot; Docker image pulls/builds use Docker's ow
 Set `MONITORING_ENABLED=true` to store sanitized send summaries in `monitoring.db` beside the settings database. This is separate from application logs and contains public media links, so restrict access to the data directory. No captions or Telegram user IDs are stored. The bot keeps up to 100 recent operations for 30 minutes in memory and writes finished sends in batches. A crash or unavailable storage can lose recent monitoring events without stopping delivery.
 
 History expires after 30 days or 20,000 requests, whichever comes first. The detailed stage timeline for each operation, including failed requests, expires after seven days. Configure `MONITORING_DAYS`, `MONITORING_MAX_REQUESTS` and `LOG_DIAGNOSTICS_RETENTION_DAYS` to adjust these limits. SQLite reuses freed pages. Maintenance runs at startup, on writes and hourly while idle.
+
+### Private monitoring
+
+Set `ADMIN_USER_IDS` to a comma-separated list of numeric Telegram user IDs and restart. This enables history and the private `/admin` command for those accounts only. It never inherits ordinary sharing permissions. Missing or malformed lists grant no access. Keep the command out of the public BotFather menu.
+
+Use Requests or Issues, filter by provider, then tap a number for the source and stage timeline. Archive browses UTC dates within retained history. Statistics covers today, seven days or 30 days. System reports disk space, storage health and the latest 100 warning and error locations since startup. It omits free-form messages and exception text. Live activity updates on changes for five minutes and supports pause and resume. Panels expire after 15 minutes or when replaced. Close clears the panel. Telegram can retain old messages after expiry. Open diagnostics only on trusted devices.
+
+Monitoring is read-only. Protected messages reduce forwarding, but anyone with access to the authorized Telegram account may read them. Access attempts are logged separately under the admin audit logger without account IDs. No raw file or shell access is exposed.
