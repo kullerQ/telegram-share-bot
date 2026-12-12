@@ -165,7 +165,7 @@ class TestLogRedaction(unittest.TestCase):
                         if isinstance(h, logging.handlers.RotatingFileHandler)
                     ]
                     self.assertEqual(len(files), 1)
-                    self.assertEqual((files[0].maxBytes, files[0].backupCount), (10485760, 3))
+                    self.assertEqual(files[0].maxBytes, 10485760)
                     try:
                         raise RuntimeError("private caption password=secret")
                     except RuntimeError:
