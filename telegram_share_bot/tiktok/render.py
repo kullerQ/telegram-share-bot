@@ -141,8 +141,7 @@ def _run_ffmpeg(
     if abort_event is not None and abort_event.is_set():
         raise DownloadError(strings.DOWNLOAD_FAILED_GENERIC)
     if completed.returncode != 0:
-        stderr = (completed.stderr or b"").decode("utf-8", errors="replace")[-500:]
-        logger.warning("ffmpeg slideshow failed (code %s): %s", completed.returncode, stderr)
+        logger.warning("ffmpeg slideshow failed (code %s)", completed.returncode)
         raise DownloadError(strings.SLIDESHOW_BUILD_FAILED)
 
 
@@ -222,7 +221,7 @@ def build_slideshow_video(
         logger.warning(
             "Slideshow asset download failed for %s: %s",
             safe_url_for_log(source.canonical_url),
-            exc,
+            type(exc).__name__,
         )
         raise DownloadError(strings.DOWNLOAD_FAILED_GENERIC) from exc
 
@@ -259,7 +258,7 @@ def build_slideshow_video(
                 frame_width=width,
             )
         except Exception as exc:
-            logger.warning("Could not build slideshow nav dots: %s", exc)
+            logger.warning("Could not build slideshow nav dots: %s", type(exc).__name__)
             nav_overlays = []
         argv = _build_ffmpeg_argv(
             ffmpeg_bin=ffmpeg_bin,

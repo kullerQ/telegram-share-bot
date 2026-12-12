@@ -7,8 +7,9 @@ import contextlib
 import logging
 from pathlib import Path
 
+import httpx
 from telegram.constants import ChatType
-from telegram.error import TelegramError
+from telegram.error import NetworkError, TelegramError, TimedOut
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -67,6 +68,34 @@ _MEDIA_MAINTENANCE_TASK = "media_maintenance_task"
 _MEDIA_MAINTENANCE_STOP = "media_maintenance_stop"
 _MEDIA_MAINTENANCE_INTERVAL_SECONDS = 300
 _PREVIEW_RESOLVER = "preview_resolver"
+
+
+def _polling_failure_category(error: Exception | None) -> str | None:
+    if type(error) is not NetworkError and type(error) is not TimedOut:
+        return None
+    cause = error.__cause__
+    if isinstance(cause, (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError)):
+        return type(cause).__name__
+    # Telegram may return a gateway error without a transport cause. The reviewed
+    # polling logs also include connection failures retaining only a class prefix.
+    if cause is None and type(error) is NetworkError:
+        message = error.message.casefold()
+        if message == "bad gateway":
+            return "BadGateway"
+        if message.startswith(("httpx.connecterror:", "connecterror:")):
+            return "ConnectError"
+    return None
+
+
+async def _log_application_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    error = context.error
+    # run_polling forwards getUpdates failures without an update, job, or task coroutine.
+    if update is None and context.job is None and context.coroutine is None:
+        category = _polling_failure_category(error)
+        if category is not None:
+            logging.getLogger(__name__).warning("Telegram polling failure (%s)", category)
+            return
+    logging.getLogger(__name__).error("Unhandled Telegram application error", exc_info=error)
 
 
 async def _validate_storage_chat(application: App, settings: Settings) -> None:
@@ -284,6 +313,7 @@ def _build_application(settings: Settings, proxy_url: str | None) -> App:
     )
     application.bot_data[_PREVIEW_RESOLVER] = PreviewResolver()
 
+    application.add_error_handler(_log_application_error)
     application.add_handler(CommandHandler("start", start_command))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(

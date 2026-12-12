@@ -469,12 +469,11 @@ def _download_sync(
                         if not monitor.source_too_large.is_set() and not isinstance(
                             exc, DownloadError
                         ):
-                            message = str(exc).split("\n")[-1].strip()
                             logger.debug(
                                 "Format candidate %s failed for %s: %s",
                                 selector,
                                 safe_url_for_log(url),
-                                message,
+                                type(exc).__name__,
                             )
                     finally:
                         _cleanup_dir(attempt_dir)
@@ -543,7 +542,9 @@ def _download_sync(
         if media_format is MediaFormat.AUDIO and _is_audio_unavailable_error(message):
             logger.info("No compatible audio stream available for %s", safe_url_for_log(url))
             raise DownloadError(strings.AUDIO_UNAVAILABLE) from exc
-        logger.warning("yt-dlp download error for %s: %s", safe_url_for_log(url), message)
+        logger.warning(
+            "yt-dlp download error for %s: %s", safe_url_for_log(url), type(exc).__name__
+        )
         if "File is larger than max-filesize" in message or "filesize" in message.lower():
             raise DownloadError(
                 strings.DOWNLOAD_EXCEEDS_LIMIT.format(max_mb=max_file_bytes // (1024 * 1024))
@@ -559,7 +560,7 @@ def _download_sync(
         if media_format is MediaFormat.AUDIO and _is_audio_unavailable_error(message):
             logger.info("No compatible audio stream available for %s", safe_url_for_log(url))
             raise DownloadError(strings.AUDIO_UNAVAILABLE) from exc
-        logger.warning("Download failed for %s: %s", safe_url_for_log(url), message)
+        logger.warning("Download failed for %s: %s", safe_url_for_log(url), type(exc).__name__)
         retryable = _is_transient_download_error(message)
         raise DownloadError(
             strings.DOWNLOAD_FAILED_RETRYABLE if retryable else strings.DOWNLOAD_FAILED_GENERIC,

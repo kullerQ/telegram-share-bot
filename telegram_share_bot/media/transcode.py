@@ -330,7 +330,7 @@ def _probe_video_file(path: Path, deadline: float) -> _VideoProbe:
         ValueError,
         TypeError,
     ) as exc:
-        logger.warning("Downloaded output is not a complete video: %s", path.name)
+        logger.warning("Downloaded output is not a complete video")
         raise DownloadError(strings.DOWNLOAD_FAILED_INCOMPLETE) from exc
 
 

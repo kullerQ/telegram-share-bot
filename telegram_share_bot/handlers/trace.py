@@ -24,7 +24,7 @@ class _SendTrace:
     route: str
     media_format: MediaFormat
     time_range: TimeRange | None
-    user_id: int | None
+    provider: str
     started_at: float = field(default_factory=time.monotonic)
     cache_outcome: str = "miss"
 
@@ -55,10 +55,10 @@ class _SendTrace:
             )
         logger.log(
             level,
-            "send op=%s user_id=%s route=%s format=%s scope=%s stage=%s elapsed_s=%.1f "
+            "send op=%s provider=%s route=%s format=%s scope=%s stage=%s elapsed_s=%.1f "
             "stage_s=%s cache=%s failure=%s%s",
             self.operation_id,
-            self.user_id if self.user_id is not None else "-",
+            self.provider,
             self.route,
             self.media_format.value,
             "clip" if self.time_range is not None else "full",

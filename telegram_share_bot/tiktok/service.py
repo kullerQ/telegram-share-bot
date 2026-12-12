@@ -89,7 +89,7 @@ def download_tiktok_slideshow(
             logger.warning(
                 "TikTok slideshow soundtrack download failed for %s: %s",
                 safe_url_for_log(source.canonical_url),
-                exc,
+                type(exc).__name__,
             )
             raise DownloadError(strings.DOWNLOAD_FAILED_GENERIC) from exc
         raw_duration = (

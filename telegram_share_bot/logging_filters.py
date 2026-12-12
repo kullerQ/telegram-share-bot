@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 import logging.handlers
 import os
 import re
+import traceback
 from pathlib import Path
+from types import TracebackType
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -60,6 +63,8 @@ def _redact_telegram_secrets(value: str) -> str:
 
 
 def _redact_value(value: Any) -> Any:
+    if isinstance(value, BaseException):
+        return type(value).__name__
     text = value if isinstance(value, str) else str(value)
     redacted = _redact_telegram_secrets(text)
     if isinstance(value, str):
@@ -82,11 +87,40 @@ class RedactTelegramBotUrlFilter(logging.Filter):
         return True
 
 
+_HTTP_URL_RE = re.compile(r"""https?://[^\s<>"']+""", re.IGNORECASE)
+
+
 class RedactTelegramBotUrlFormatter(logging.Formatter):
     """Final-pass redaction after the message is fully formatted."""
 
+    def formatException(
+        self,
+        ei: tuple[type[BaseException], BaseException, TracebackType | None]
+        | tuple[None, None, None],
+    ) -> str:
+        # External exception messages can contain request data or credentials.
+        error = ei[1]
+        tb = ei[2]
+        traces = []
+        seen: set[int] = set()
+        while error is not None and id(error) not in seen:
+            seen.add(id(error))
+            lines = ["Traceback (most recent call last):"]
+            for frame, lineno in traceback.walk_tb(tb):
+                code = frame.f_code
+                lines.append(f'  File "{code.co_filename}", line {lineno}, in {code.co_name}')
+            lines.append(type(error).__name__)
+            traces.append("\n".join(lines))
+            error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
+            tb = error.__traceback__ if error else None
+        return "\n\n".join(reversed(traces))
+
     def format(self, record: logging.LogRecord) -> str:
-        return _redact_telegram_secrets(super().format(record))
+        if record.exc_info:
+            record = copy.copy(record)
+            record.exc_text = None
+        text = _redact_telegram_secrets(super().format(record))
+        return _HTTP_URL_RE.sub("<redacted-url>", text)
 
 
 def configure_logging(

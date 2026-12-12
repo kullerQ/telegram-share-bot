@@ -216,8 +216,18 @@ class TestVideoDeliveryGeometry(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, ("good", "Title", MediaKind.VIDEO, 1280))
         self.context.bot.delete_message.assert_awaited_once()
 
+    async def test_storage_cleanup_log_omits_telegram_identity_and_exception_text(self) -> None:
+        self.context.bot.delete_message.side_effect = TelegramError("private caption")
+        with self.assertLogs("telegram_share_bot.handlers", level="DEBUG") as logs:
+            result = await _upload_for_file_id(self.context, self.settings, self.media)
+        self.assertEqual(result[0], "good")
+        output = "\n".join(logs.output)
+        self.assertIn("Could not delete storage message", output)
+        self.assertNotIn("123", output)
+        self.assertNotIn("private caption", output)
+
     async def test_metadata_log_contains_operation_and_safe_dimensions(self) -> None:
-        trace = _SendTrace("op-test", "direct", MediaFormat.VIDEO, None, 42)
+        trace = _SendTrace("op-test", "direct", MediaFormat.VIDEO, None, "youtube")
         with self.assertLogs("telegram_share_bot.handlers", level="INFO") as logs:
             await _send_media_to_chat(self.context, 1, self.media, self.settings, trace=trace)
         text = "\n".join(logs.output)

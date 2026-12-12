@@ -8,8 +8,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 from telegram.constants import ChatType
-from telegram.error import BadRequest
+from telegram.error import BadRequest, NetworkError, TimedOut
 
 from telegram_share_bot import strings
 from telegram_share_bot.app import (
@@ -49,6 +50,114 @@ class TestAppInitialization(unittest.TestCase):
                 )
                 self.assertIsInstance(app.bot_data["preview_resolver"], PreviewResolver)
                 self.assertEqual(app.bot.request._media_write_timeout, 180.0)
+
+    def test_application_error_dispatch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            settings = MagicMock(bot_token="123:test", cache_db_path=Path(tmp_dir) / "cache.db")
+            with patch("telegram_share_bot.app.load_settings", return_value=settings):
+                app = build_application()
+
+            for error, cause, update, kwargs, level in (
+                (NetworkError("connection"), httpx.ConnectError("test"), None, {}, "WARNING"),
+                (TimedOut(), httpx.ReadTimeout("test"), None, {}, "WARNING"),
+                (NetworkError("delivery"), httpx.ConnectError("test"), object(), {}, "ERROR"),
+                (
+                    NetworkError("job"),
+                    httpx.ConnectError("test"),
+                    None,
+                    {"job": MagicMock()},
+                    "ERROR",
+                ),
+                (
+                    NetworkError("task"),
+                    httpx.ConnectError("test"),
+                    None,
+                    {"coroutine": MagicMock()},
+                    "ERROR",
+                ),
+                (BadRequest("invalid request"), None, None, {}, "ERROR"),
+                (NetworkError("unknown"), None, None, {}, "ERROR"),
+                (RuntimeError("unexpected"), None, None, {}, "ERROR"),
+            ):
+                with self.subTest(error=error, level=level):
+                    error.__cause__ = cause
+                    with self.assertLogs("telegram_share_bot.app") as logs:
+                        asyncio.run(app.process_error(update=update, error=error, **kwargs))
+                    (record,) = logs.records
+                    self.assertEqual(record.levelname, level)
+                    if level == "WARNING":
+                        self.assertIn(type(cause).__name__, record.getMessage())
+                        self.assertIsNone(record.exc_info)
+                    else:
+                        self.assertIs(record.exc_info[1], error)
+
+    def test_archive_polling_families_are_scoped_and_redacted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            settings = MagicMock(bot_token="123:test", cache_db_path=Path(tmp_dir) / "cache.db")
+            with patch("telegram_share_bot.app.load_settings", return_value=settings):
+                app = build_application()
+
+            cases = [
+                (NetworkError("Bad Gateway"), None, "BadGateway"),
+                (NetworkError("Error: Bad Gateway"), None, "BadGateway"),
+                (NetworkError("[Error]: Bad Gateway"), None, "BadGateway"),
+                (NetworkError("Bad Request: Bad Gateway"), None, "BadGateway"),
+                (NetworkError("Error: httpx.ConnectError: private marker"), None, "ConnectError"),
+                (NetworkError("httpx.ConnectError: private marker"), None, "ConnectError"),
+                (NetworkError("ConnectError: private marker"), None, "ConnectError"),
+                (
+                    NetworkError("private marker"),
+                    httpx.ConnectError("private marker"),
+                    "ConnectError",
+                ),
+                (
+                    NetworkError("private marker"),
+                    httpx.RemoteProtocolError("private marker"),
+                    "RemoteProtocolError",
+                ),
+            ]
+            for error, cause, category in cases:
+                error.__cause__ = cause
+                for scope in ("polling", "update", "job", "task"):
+                    with self.subTest(category=category, scope=scope):
+                        kwargs = {}
+                        update = object() if scope == "update" else None
+                        if scope == "job":
+                            kwargs["job"] = MagicMock()
+                        if scope == "task":
+                            kwargs["coroutine"] = MagicMock()
+                        with self.assertLogs("telegram_share_bot.app") as logs:
+                            asyncio.run(app.process_error(update=update, error=error, **kwargs))
+                        (record,) = logs.records
+                        if scope == "polling":
+                            self.assertEqual(record.levelname, "WARNING")
+                            self.assertIsNone(record.exc_info)
+                            self.assertIn(category, record.getMessage())
+                        else:
+                            self.assertEqual(record.levelname, "ERROR")
+                            self.assertIs(record.exc_info[1], error)
+                        self.assertNotIn("private marker", record.getMessage())
+
+            gateway_with_unknown_cause = NetworkError("Bad Gateway")
+            gateway_with_unknown_cause.__cause__ = RuntimeError("private marker")
+            for error in (
+                gateway_with_unknown_cause,
+                BadRequest("Bad Gateway"),
+                BadRequest("Error: Bad Gateway"),
+                NetworkError("service says Bad Gateway"),
+                NetworkError("httpx.ConnectErrorWrapper: private marker"),
+                NetworkError("ConnectError"),
+                NetworkError("unexpected private marker"),
+                NetworkError("private marker ConnectError"),
+                NetworkError("httpx.ReadError: private marker"),
+                NetworkError("Bad Gateway with additional unknown details"),
+            ):
+                with self.subTest(unknown=type(error).__name__):
+                    with self.assertLogs("telegram_share_bot.app") as logs:
+                        asyncio.run(app.process_error(update=None, error=error))
+                    (record,) = logs.records
+                    self.assertEqual(record.levelname, "ERROR")
+                    self.assertIs(record.exc_info[1], error)
 
     def test_corrupt_optional_cache_does_not_reset_user_settings(self) -> None:
         async def _run() -> None:

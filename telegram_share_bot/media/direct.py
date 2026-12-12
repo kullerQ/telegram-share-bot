@@ -180,7 +180,7 @@ def _extract_direct_stream_sync(
         logger.debug(
             "Direct stream extraction skipped or failed for %s: %s",
             safe_url_for_log(url),
-            exc,
+            type(exc).__name__,
         )
     return None
 
