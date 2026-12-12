@@ -49,6 +49,8 @@ HELP_MESSAGE = (
     "Paste a link. The bot uses your format choice, or asks you to choose Video or Audio.\n"
     "<code>/video &lt;link&gt;</code> or <code>/audio &lt;link&gt;</code> "
     "makes a choice for one send.\n\n"
+    "<code>/post &lt;X post link&gt;</code> renders text and media together. "
+    "Choose theme and translation in /settings.\n\n"
     "<b>Video quality</b>\n"
     "• Auto adjusts to the link and download speed.\n"
     "• Best tries the highest quality available (fail if it's >45MB).\n"

@@ -51,6 +51,8 @@ COPY --from=ffmpeg /ffmpeg /usr/local/bin/ffmpeg
 
 WORKDIR /app
 
+RUN apk add --no-cache pango-tools font-noto font-noto-cjk font-noto-emoji font-noto-arabic font-noto-hebrew font-noto-devanagari font-noto-thai
+
 RUN addgroup -g 1000 appgroup \
     && adduser -u 1000 -G appgroup -s /sbin/nologin -D appuser \
     && mkdir -p /app/downloads /app/data /app/logs \

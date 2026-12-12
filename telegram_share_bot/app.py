@@ -39,6 +39,7 @@ from telegram_share_bot.handlers import (
     direct_format_callback,
     help_command,
     inline_query,
+    post_command,
     private_choice_cancel_callback,
     retry_inline_callback,
     settings_callback,
@@ -314,6 +315,7 @@ def _build_application(settings: Settings, proxy_url: str | None) -> App:
     application.bot_data[_PREVIEW_RESOLVER] = PreviewResolver()
 
     application.add_error_handler(_log_application_error)
+    application.add_handler(CommandHandler("post", post_command, filters=filters.ChatType.PRIVATE))
     application.add_handler(CommandHandler("start", start_command))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(
@@ -338,7 +340,7 @@ def _build_application(settings: Settings, proxy_url: str | None) -> App:
     application.add_handler(
         CallbackQueryHandler(
             direct_format_callback,
-            pattern=r"^(video|video-best|video-balanced|audio):",
+            pattern=r"^(video|video-best|video-balanced|audio|post):",
         )
     )
     application.add_handler(

@@ -119,6 +119,8 @@ async def chosen_inline_result(update: Update, context: ContextTypes.DEFAULT_TYP
             if result_id.startswith(("audio:", "clip-audio:", "full-audio:"))
             else MediaFormat.VIDEO
         )
+        if result_id.startswith(("post:", "photo:")):
+            media_format = MediaFormat(result_id.split(":")[0])
         quality_policy = (
             preferences.video_quality
             if media_format is MediaFormat.VIDEO
@@ -361,6 +363,7 @@ async def direct_format_callback(update: Update, context: ContextTypes.DEFAULT_T
         await query.answer(text=strings.ACCESS_DENIED, show_alert=True)
         return
     choices = (
+        ("post:", MediaFormat.POST, None),
         (_VIDEO_BEST_CALLBACK_PREFIX, MediaFormat.VIDEO, VideoQualityPolicy.BEST),
         (_VIDEO_BALANCED_CALLBACK_PREFIX, MediaFormat.VIDEO, VideoQualityPolicy.BALANCED),
         (_VIDEO_CALLBACK_PREFIX, MediaFormat.VIDEO, None),

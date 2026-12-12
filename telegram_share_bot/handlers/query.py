@@ -25,7 +25,7 @@ from telegram_share_bot.media.security import (
     is_https_url,
 )
 from telegram_share_bot.platforms import previews as platform_previews
-from telegram_share_bot.platforms.urls import has_url_credentials
+from telegram_share_bot.platforms.urls import has_url_credentials, x_target
 
 from .delivery import _error_article, _pending_media_article
 from .preferences import _user_preferences
@@ -173,6 +173,11 @@ async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             for media_format in format_order
         ]
 
+    target = x_target(url)
+    if target and target[1] == "post":
+        choices.append((f"post:{choice_token}", MediaFormat.POST, None, False))
+    elif target and target[1] == "photo":
+        choices = [(f"photo:{choice_token}", MediaFormat.PHOTO, None, False)]
     results: list[InlineQueryResultArticle] = []
     for result_id, media_format, selected_range, force_full_title in choices:
         quality_policy = (

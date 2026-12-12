@@ -10,7 +10,7 @@ Share videos, clips, audio, and TikTok photo slideshows as native Telegram messa
 Paste a link → choose a result → native media appears
 ```
 
-In a private chat sends Video or Audio format directly (depends on option chosen in settings). By default, both Audio and Video buttonts appears to choose from. Inline mode always shows explicit Video and Audio choice options.
+In private chat the bot follows your saved format or asks you to choose Video or Audio. Public X post links always offer a third option, **Post**, in private chat and inline.
 
 
 ## What it can share
@@ -130,6 +130,18 @@ For a YouTube **clip**, either:
 - use a share link with `?t=` / `start=` and a following duration in **seconds** (e.g. `?t=2022` + `30` → clip from 33:42 for 30 seconds), or
 - use `?t=` / `start=` alone to choose a clip from that start through the end of the video (still offers full video as the other choice).
 
+### Sharing X posts
+
+For a public link such as `https://x.com/example/status/123`, choose **Post** or send `/post <link>` privately. You can optionally add `post - Render a public X post` to the BotFather command list. A numbered `/video/1` URL keeps Video and Audio choices. A `/photo/1` URL sends only the selected photo.
+
+The post view includes the author, text, available counts, UTC timestamp and up to one quoted post. Text and single images are sent as Telegram photos. Videos play within the post. Multiple images advance every two seconds, mixed attachments play in order, and long text scrolls in a video. Size, duration and processing limits still apply.
+
+Open `/settings` → **𝕏 Post settings** for Dark or Light and Original, Translated or Both. Tap **Language** to choose a target, or **More languages** for the second page. Reset restores Dark and Translated with English. Missing translations fall back to the original.
+
+Rendering and numbered photos use the third-party FxEmbed service. The bot requests the public post ID and, when needed, the target language. It downloads media from X CDN hosts. It checks metadata before reusing a rendered Telegram file so visible changes can refresh the result. Private or unavailable posts cannot be rendered. Local installations need `pango-view`, Noto fonts and FFmpeg. The Docker image includes them.
+
+### Format and quality
+
 Inline mode offers explicit Video and Audio results; YouTube clip links also offer clip and full-length versions in both formats. In a private chat, paste a link to use your saved format default, or choose from the menu when it is set to **Not specified**. Use `/settings` to set quality (Auto, Best, or Balanced), caption (Custom or Media title), and format (Not specified, Video, or Audio). **Custom** uses text you add after the link or clip range; without that text, it sends no caption. **Media title** shows the title as a link to the original video. An explicit caption overrides a saved caption choice. The bottom **Reset to default** button restores Auto quality, the bot's configured caption behavior, and Not specified format. Auto starts with the best source and switches quality when the estimated download exceeds 45 seconds by default. Best never steps down to another source format and reports when that source cannot fit Telegram. Balanced favors a good picture with a smaller download. Quality preferences are not literal height caps. `/video`, `/video best`, `/video balanced`, and `/audio` provide explicit per-request choices.
 
 ```text
@@ -140,7 +152,7 @@ Inline mode offers explicit Video and Audio results; YouTube clip links also off
 @YourBot https://youtu.be/…?t=2022
 ```
 
-Tap a Video or Audio result (or a clip / full-length choice). A placeholder appears first; the bot prepares the media in the background and replaces it with the file. Tap **Cancel** to stop and clear the placeholder.
+Tap a format or clip result. A placeholder appears first; the bot prepares the media in the background and replaces it with the file. Tap **Cancel** to stop and clear the placeholder.
 
 ## How it works
 

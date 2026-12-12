@@ -29,6 +29,7 @@ from telegram_share_bot.media.models import (
 )
 from telegram_share_bot.media.transfer import _download_sync
 from telegram_share_bot.media.work import MediaWorkLease
+from telegram_share_bot.media.x_source import Snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,7 @@ async def download_media(
     max_estimated_download_seconds: int = DEFAULT_MAX_ESTIMATED_DOWNLOAD_SECONDS,
     max_media_duration_seconds: int = DEFAULT_MAX_MEDIA_DURATION_SECONDS,
     normalize_quiet_audio: bool = False,
+    x_snapshot: Snapshot | None = None,
     on_normalizing: Callable[[], None] | None = None,
     on_optimizing: Callable[[], None] | None = None,
     work_lease: MediaWorkLease | None = None,
@@ -106,7 +108,29 @@ async def download_media(
         _remember_active_download_dir(path, active)
 
     def prepare_media(*args: Any, **kwargs: Any) -> DownloadedMedia:
-        media = _download_sync(*args, **kwargs)
+        if x_snapshot is not None:
+            from uuid import uuid4
+
+            from telegram_share_bot.media.x_render import render
+
+            root = download_dir / uuid4().hex
+            root.mkdir(parents=True)
+            work_dir_holder.append(root)
+            register_work_dir(root, True)
+            try:
+                media = render(
+                    x_snapshot,
+                    root,
+                    max_file_bytes,
+                    max_media_duration_seconds,
+                    active_lease.deadline,
+                    abort_event,
+                )
+            except BaseException:
+                _cleanup_dir(root)
+                raise
+        else:
+            media = _download_sync(*args, **kwargs)
         if not normalize_quiet_audio:
             return media
         try:

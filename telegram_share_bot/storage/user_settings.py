@@ -22,6 +22,9 @@ class UserSharingSettings:
     video_quality: VideoQualityPolicy = VideoQualityPolicy.AUTO
     caption: CaptionPreference | None = None
     default_format: MediaFormat | None = None
+    x_theme: str = "dark"
+    x_display: str = "translated"
+    x_language: str = "en"
 
 
 class UserSettingsStore:
@@ -46,10 +49,38 @@ class UserSettingsStore:
                     """
                 )
 
+                columns = {row[1] for row in conn.execute("PRAGMA table_info(user_settings)")}
+                for field, default in (
+                    ("x_theme", "dark"),
+                    ("x_display", "translated"),
+                    ("x_language", "en"),
+                ):
+                    if field not in columns:
+                        conn.execute(
+                            f"ALTER TABLE user_settings ADD COLUMN {field} "
+                            f"TEXT NOT NULL DEFAULT '{default}'"
+                        )
+
+    async def set_x(self, user_id: int, field: str, value: str) -> UserSharingSettings:
+        if field not in {"x_theme", "x_display", "x_language"}:
+            raise ValueError("Invalid X preference")
+
+        def update() -> None:
+            with closing(sqlite3.connect(self.db_path, timeout=10.0)) as conn, conn:
+                conn.execute(
+                    f"INSERT INTO user_settings(user_id,{field}) VALUES (?,?) "
+                    f"ON CONFLICT(user_id) DO UPDATE SET {field}=excluded.{field}, "
+                    "updated_at=CURRENT_TIMESTAMP",
+                    (user_id, value),
+                )
+
+        await asyncio.to_thread(update)
+        return await self.get(user_id)
+
     def _get_sync(self, user_id: int) -> UserSharingSettings:
         with closing(sqlite3.connect(self.db_path, timeout=10.0)) as conn:
             row = conn.execute(
-                "SELECT video_quality, caption, default_format "
+                "SELECT video_quality, caption, default_format, x_theme, x_display, x_language "
                 "FROM user_settings WHERE user_id = ?",
                 (user_id,),
             ).fetchone()
@@ -60,11 +91,11 @@ class UserSettingsStore:
             # Preserve preferences saved while this branch was being tested.
             legacy_caption = {"original-link": "media-title", "none": "custom"}.get(row[1], row[1])
             caption = CaptionPreference(legacy_caption) if legacy_caption is not None else None
-            media_format = MediaFormat(row[2]) if row[2] is not None else None
+            media_format = MediaFormat(row[2]) if row[2] in ("audio", "video") else None
         except ValueError:
             # Recover safely from manually edited or older malformed rows.
             return UserSharingSettings()
-        return UserSharingSettings(quality, caption, media_format)
+        return UserSharingSettings(quality, caption, media_format, *row[3:])
 
     def _set_sync(
         self,

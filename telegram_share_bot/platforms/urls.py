@@ -357,3 +357,20 @@ def media_source_for_log(url: str) -> str:
     if _PUBLIC_MEDIA_LINK.fullmatch(canonical):
         return canonical
     return f"{parsed.scheme}://{host}"
+
+
+def x_target(url: str) -> tuple[str, str, int] | None:
+    """Parse attachment position before canonicalization strips the suffix."""
+    if has_url_credentials(url):
+        return None
+    parts = urlsplit(url)
+    domain = (parts.hostname or "").removeprefix("www.").removeprefix("mobile.").removeprefix("m.")
+    if domain not in {"twitter.com", "x.com", "fxtwitter.com", "vxtwitter.com", "fixupx.com"}:
+        return None
+    match = re.fullmatch(
+        r"/(?:[A-Za-z0-9_]+|i/web)/status/([0-9]{1,20})(?:/(video|photo)/([1-9][0-9]?))?/?",
+        parts.path,
+    )
+    if not match:
+        return None
+    return match[1], match[2] or "post", int(match[3] or 0)

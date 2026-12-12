@@ -78,11 +78,13 @@ For a **YouTube clip**, add a start and end time after the URL:
 
 You can also use a YouTube link with `?t=` or `start=` to specify the clip's start time. Inline sharing briefly shows a placeholder while the media is prepared.
 
+**X posts** — Paste a public `x.com/user/status/123` link and choose **Post** in private chat or inline. You can also send `/post <link>` privately. Text and single images become photos. Video, carousels and scrolling text become MP4s. Numbered `/video/1` links keep the usual media options and `/photo/1` selects just that photo. Under **X Post settings**, choose a theme and translation preferences. The default is dark with English translation when available. Post rendering uses FxEmbed for public post data and translation.
+
 Use `/settings` to customize the default format, video quality, and captions. Commands such as `/video`, `/video best`, `/video balanced`, and `/audio` override the format or quality for a single request.
 
 ## Local development
 
-For a local Python installation, install `ffmpeg` and make it available on your `PATH`.
+For a local Python installation, install `ffmpeg` and make it available on your `PATH`. X post rendering also needs `pango-view` and Noto fonts for the scripts you use. Docker includes these dependencies.
 
 ```powershell
 python -m venv .venv
