@@ -65,6 +65,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
+          build-args: BOT_REVISION=${{ github.sha }}
           load: true
           push: false
           tags: telegram-share-bot:pr-${{ github.sha }}
@@ -160,6 +161,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
+          build-args: BOT_REVISION=${{ github.sha }}
           push: true
           tags: ${{ steps.candidate-ref.outputs.image_ref }}
           labels: ${{ steps.meta.outputs.labels }}

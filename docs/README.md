@@ -70,7 +70,9 @@ Without `/setinlinefeedback`, the bot cannot learn which result you chose, so th
      docker compose logs -f
      ```
    - Direct file access on host:
-     Open `./logs/bot.log` in your editor. Send events share an `op` ID and show the media provider, route, format, stage timing, cache outcome, and failure category. Use the `op` ID to correlate stages and upload retries. Send events omit Telegram user IDs and captions. Look for `source=` on the `stage=start` line for private and inline sends. Recognized YouTube, TikTok, Instagram and X posts show canonical links. Other links show only the host. Signed links, credentials, bot tokens and URLs in ordinary log messages are redacted. Exception tracebacks retain exception types and stack locations while omitting exception messages and source lines. Known polling transport and gateway failures produce concise warnings. Unexpected application errors retain sanitized tracebacks. Routine polling requests are hidden.
+     Set `LOG_FILE=logs/bot.log` to enable file logging. The active file rolls on the first write of a new UTC day, on startup after a date change or at `LOG_MAX_FILE_MB` (10 MiB). Archives in `logs/archive/` include the filename, date and sequence. Gzip is enabled unless `LOG_COMPRESS=false`. Startup and rotation prune owned archives after `LOG_RETENTION_DAYS` (30) or to fit `LOG_MAX_TOTAL_MB` (100 MiB, including reserved active space). Existing numbered backups, Docker console logs and unrelated files are managed separately.
+
+     Open `./logs/bot.log` in your editor. Each send logs its start and outcome with an `op` ID, provider, route and format. The outcome includes elapsed time, cache result and available media details or failure category. Use `LOG_LEVEL=DEBUG` for stage timing, transfer progress, metadata and audio analysis. Warnings and errors remain visible in both modes. Use the `op` ID to correlate stages and upload retries. Send events omit Telegram user IDs and captions. Look for `source=` on the `stage=start` line for private and inline sends. Recognized YouTube, TikTok, Instagram and X posts show canonical links. Other links show only the host. Signed links, credentials, bot tokens and URLs in ordinary log messages are redacted. Exception tracebacks retain exception types and stack locations while omitting exception messages and source lines. Known polling transport and gateway failures produce concise warnings. Unexpected application errors retain sanitized tracebacks. Routine polling requests are hidden.
    - Health: `docker compose ps` should show the bot as `healthy` after startup.
 
 5. Stop or restart:
@@ -138,7 +140,7 @@ The post view includes the author, text, available counts, UTC timestamp and up 
 
 Open `/settings` → **𝕏 Post settings** for Dark or Light and Original, Translated or Both. Tap **Language** to choose a target, or **More languages** for the second page. Reset restores Dark and Translated with English. Missing translations fall back to the original.
 
-Rendering and numbered photos use the third-party FxEmbed service. The bot requests the public post ID and, when needed, the target language. It downloads media from X CDN hosts. It checks metadata before reusing a rendered Telegram file so visible changes can refresh the result. Private or unavailable posts cannot be rendered. Local installations need `pango-view`, Noto fonts and FFmpeg. The Docker image includes them.
+Rendering and numbered photos use the third-party FxEmbed service. For Video and Audio, the bot also checks FxEmbed when yt-dlp reports a missing X video. A numbered link keeps its original attachment position, including photos. The bot checks public metadata and downloads only direct MP4s from the X video CDN. Access errors do not trigger this fallback. The bot requests the public post ID and, when needed, the target language. It downloads media from X CDN hosts. It checks metadata before reusing a rendered Telegram file so visible changes can refresh the result. Private or unavailable posts cannot be rendered. Local installations need `pango-view`, Noto fonts and FFmpeg. The Docker image includes them.
 
 ### Format and quality
 
@@ -226,3 +228,33 @@ Set `PROXY_DNS_PROTECTION=false` to let the proxy resolve destination domains it
 The bot does not forward user media URLs to Telegram for direct source fetching while proxy mode is enabled. Already prepared cached Telegram media can still be reused. Thumbnail URLs and files fetched independently by Telegram's servers or clients are outside this process and cannot be controlled by its proxy setting.
 
 This setting controls the running bot; Docker image pulls/builds use Docker's own network settings. The included Docker healthcheck uses the same proxy/DNS policy. No network request is made just by constructing the bot's configuration. A dead proxy or resolver can prevent startup/polling; check the bot/container logs. Credentials are redacted in logs; avoid sharing your `.env` or Docker environment output.
+
+## Request history
+
+Set `MONITORING_ENABLED=true` to store sanitized send summaries in `monitoring.db` beside the settings database. This is separate from application logs and contains public media links, so restrict access to the data directory. No captions or Telegram user IDs are stored. The bot keeps up to 100 recent operations for 30 minutes in memory and writes finished sends in batches. A crash or unavailable storage can lose recent monitoring events without stopping delivery.
+
+History expires after 30 days or 20,000 requests, whichever comes first. The detailed stage timeline for each operation, including failed requests, expires after seven days. Configure `MONITORING_DAYS`, `MONITORING_MAX_REQUESTS` and `LOG_DIAGNOSTICS_RETENTION_DAYS` to adjust these limits. SQLite reuses freed pages. Maintenance runs at startup, on writes and hourly while idle.
+
+### Private monitoring
+
+Set `ADMIN_USER_IDS` to a comma-separated list of numeric Telegram user IDs and restart. This enables history and the private `/admin` command for those accounts only. It never inherits ordinary sharing permissions. Missing or malformed lists grant no access. Keep the command out of the public BotFather menu.
+
+Use Requests or Issues, filter by provider, then tap a number for the source and stage timeline. Archive browses UTC dates within retained history. Statistics covers today, seven days or 30 days. System reports disk space, storage health and the latest 100 warning and error locations since startup. It omits free-form messages and exception text. Live activity updates on changes for five minutes and supports pause and resume. Panels expire after 15 minutes or when replaced. Close clears the panel. Telegram can retain old messages after expiry. Open diagnostics only on trusted devices.
+
+Use **← Overview** to leave live activity, including while paused. Short reports and alerts have a **Copy** button. For longer reports, **Send copyable code block** sends the visible page as a separate, unprotected message to your private chat. It can be copied or forwarded and remains after closing the panel. Check for source links before sharing.
+
+Monitoring is read-only. Protected messages reduce forwarding, but anyone with access to the authorized Telegram account may read them. Access attempts are logged separately under the admin audit logger without account IDs. No raw file or shell access is exposed.
+
+### Diagnostic reports
+
+In a private `/admin` panel, open Requests or Issues, then select a numbered send. **Diagnostic report** sends a separate copyable code block. **Download .txt** sends the same UTF-8 snapshot as a document. Reports longer than 4,000 UTF-16 units automatically use a file. Both exports are deliberately forwardable. Review public source links before sharing. Closing the panel or expiring a snapshot does not erase exported Telegram messages.
+
+New sends capture their effective settings, version, sanitized link, timing, delivery path and available media measurements before cleanup. Public X links retain numbered video and photo positions. Reports distinguish recognized yt-dlp attachment errors from the outcome of an FxEmbed recovery attempt. Failure snapshots include exception classes and module locations without exception messages, raw subprocess output, credentials, private captions or Telegram identifiers. Worker facts are bounded to 48 entries. Cache hits have fewer measurements. Disk space is sampled when the history batch is written. Existing history has no retroactive snapshots.
+
+Snapshots live in the monitoring database and follow `LOG_DIAGNOSTICS_RETENTION_DAYS` (seven days by default), capped by request retention. The release image records the Git revision. For local builds pass `--build-arg BOT_REVISION=<commit SHA>` to Docker Compose build if needed. Unknown revisions are explicitly labeled.
+
+### Incident alerts
+
+With administrators configured, alerts default to enabled. Set `MONITORING_ALERTS=false` to disable them. Each administrator must first open the bot privately. Alerts go only to those accounts, without source links or message text. A provider incident opens after `ALERT_FAILURE_COUNT` failures (default 5, maximum 100) within ten minutes and resolves after three consecutive successful sends. Errors are grouped over ten minutes. Unclean restarts, an unavailable history database, free space below 512 MiB, sustained queueing and a minute without successful Telegram polling are also monitored. Recovery is reported when a condition clears.
+
+Enable `ALERT_DAILY_SUMMARY=true` for a summary of the previous UTC day at midnight. Notifications are best effort. A stopped process cannot report itself until restart, and Telegram outages may delay delivery. The bounded in-memory notification backlog and open incidents reset on restart.

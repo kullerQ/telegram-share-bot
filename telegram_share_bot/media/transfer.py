@@ -20,6 +20,7 @@ from telegram_share_bot.config import (
     DEFAULT_MAX_MEDIA_DURATION_SECONDS,
     DEFAULT_SLIDESHOW_IMAGES_LOOP,
 )
+from telegram_share_bot.diagnostics import extraction_reason, record, selection
 from telegram_share_bot.media.clips import (
     _download_ranges_param,
     _download_youtube_hls_clip,
@@ -75,6 +76,7 @@ from telegram_share_bot.media.security import (
 )
 from telegram_share_bot.media.tiktok_delivery import try_tiktok_slideshow
 from telegram_share_bot.media.transcode import _convert_audio_for_telegram, _optimize_video_file
+from telegram_share_bot.media.x_fallback import download_x_media, missing_video
 from telegram_share_bot.platforms.urls import is_youtube_url, safe_url_for_log
 
 logger = logging.getLogger(__name__)
@@ -201,8 +203,41 @@ def _download_sync(
                 # Probe metadata first so live streams abort before any media bytes land.
                 # Reuse extract_info from get_direct_stream when still warm.
                 metadata_started_at = time.monotonic()
-                extracted, from_cache = _extract_info_cached(ydl, url)
+                try:
+                    extracted, from_cache = _extract_info_cached(ydl, url)
+                except yt_dlp.utils.DownloadError as exc:
+                    if (
+                        is_clip
+                        or media_format not in {MediaFormat.VIDEO, MediaFormat.AUDIO}
+                        or not missing_video(url, exc)
+                    ):
+                        raise
+                    reason = extraction_reason(exc.__cause__ or exc.__context__)
+                    record(f"yt-dlp: {reason or 'missing X video'}")
+                    record("FxEmbed fallback: started")
+                    try:
+                        recovered = download_x_media(
+                            url,
+                            work_dir,
+                            media_format=media_format,
+                            quality=quality_policy,
+                            max_file_bytes=max_file_bytes,
+                            source_limit=source_limit,
+                            max_duration=max_media_duration_seconds,
+                            deadline=deadline,
+                            abort=abort_event,
+                            on_optimizing=on_optimizing,
+                        )
+                    except Exception:
+                        record("FxEmbed fallback: failed")
+                        raise
+                    record(f"FxEmbed fallback: recovered {recovered.kind.value}")
+                    return recovered
                 info = _pick_info(extracted)
+                record(
+                    f"yt-dlp metadata: {time.monotonic() - metadata_started_at:.2f}s, "
+                    f"cached: {from_cache}"
+                )
                 # yt-dlp can carry the probe's merge components into a single-format download.
                 info.pop("requested_formats", None)
                 ensure_video_available(info, media_format)
@@ -212,7 +247,7 @@ def _download_sync(
                 if effective_range is None:
                     ensure_full_media_duration(info.get("duration"), max_media_duration_seconds)
                 if is_clip:
-                    logger.info(
+                    logger.debug(
                         "Clip metadata resolved in %.1fs (%s) for %s",
                         time.monotonic() - metadata_started_at,
                         "cache" if from_cache else "source",
@@ -279,6 +314,8 @@ def _download_sync(
                     _set_attempt_output_template(
                         ydl, str(attempt_dir / "%(title).80B [%(id)s].%(ext)s")
                     )
+                    record(f"Format attempt {attempt}/{len(selectors)}")
+                    selection("Format selector", selector)
                     _set_attempt_format_selector(ydl, selector)
                     monitor.start_attempt(
                         can_step_down=(
@@ -297,7 +334,7 @@ def _download_sync(
                         None,
                     )
                     if estimate is not None and estimate > source_limit:
-                        logger.info(
+                        logger.debug(
                             "Selected source exceeds download bound: "
                             "format=%s estimated_bytes=%d limit_bytes=%d",
                             selector,
@@ -331,7 +368,7 @@ def _download_sync(
                                         ),
                                     )
                                     break
-                        logger.info(
+                        logger.debug(
                             "Video format attempt started: "
                             "format=%s quality=%s estimated_bytes=%s range=%s",
                             selector,
@@ -342,7 +379,7 @@ def _download_sync(
                             else "full",
                         )
                     if effective_range is not None:
-                        logger.info(
+                        logger.debug(
                             "Clip transfer started: format=%s estimated_bytes=%s range=%s",
                             selector,
                             estimate if estimate is not None else "unknown",
@@ -359,7 +396,7 @@ def _download_sync(
                                 and not refreshed
                                 and _looks_like_stale_cdn_url(download_exc)
                             ):
-                                logger.info(
+                                logger.debug(
                                     "Cached extract stale for %s; refreshing before retry",
                                     safe_url_for_log(url),
                                 )
@@ -386,6 +423,10 @@ def _download_sync(
                             attempt_info = _pick_info(processed)
                         else:
                             attempt_info = info
+                        selection("Downloaded format", attempt_info.get("format_id"))
+                        protocol = attempt_info.get("protocol")
+                        if protocol in ("https", "http", "m3u8", "m3u8_native", "https+https"):
+                            record(f"Protocol: {protocol}")
                         path = _resolve_downloaded_path(attempt_info, attempt_dir, ydl)
                         if not path.exists():
                             raise DownloadError(strings.DOWNLOAD_NO_FILE)
@@ -420,7 +461,7 @@ def _download_sync(
                                 )
                                 path = prepared_video.path
                             if is_clip:
-                                logger.info(
+                                logger.debug(
                                     "Clip transfer and processing took %.1fs for %s",
                                     time.monotonic() - monitor.transfer_started_at,
                                     safe_url_for_log(url),
@@ -458,9 +499,10 @@ def _download_sync(
                         else:
                             preserved.unlink(missing_ok=True)
                     except (yt_dlp.utils.DownloadError, DownloadError) as exc:
+                        record("Format attempt failed")
                         last_error = exc
                         if monitor.slow_source.is_set():
-                            logger.info(
+                            logger.debug(
                                 "Video format %s exceeded the %ds estimated download target; "
                                 "trying a lower quality",
                                 selector,
@@ -540,7 +582,7 @@ def _download_sync(
         cleanup_work_dir()
         message = str(exc).split("\n")[-1].strip() or strings.DOWNLOAD_FAILED_GENERIC
         if media_format is MediaFormat.AUDIO and _is_audio_unavailable_error(message):
-            logger.info("No compatible audio stream available for %s", safe_url_for_log(url))
+            logger.debug("No compatible audio stream available for %s", safe_url_for_log(url))
             raise DownloadError(strings.AUDIO_UNAVAILABLE) from exc
         logger.warning(
             "yt-dlp download error for %s: %s", safe_url_for_log(url), type(exc).__name__
@@ -558,7 +600,7 @@ def _download_sync(
         cleanup_work_dir()
         message = str(exc).split("\n")[-1].strip() or strings.DOWNLOAD_FAILED_GENERIC
         if media_format is MediaFormat.AUDIO and _is_audio_unavailable_error(message):
-            logger.info("No compatible audio stream available for %s", safe_url_for_log(url))
+            logger.debug("No compatible audio stream available for %s", safe_url_for_log(url))
             raise DownloadError(strings.AUDIO_UNAVAILABLE) from exc
         logger.warning("Download failed for %s: %s", safe_url_for_log(url), type(exc).__name__)
         retryable = _is_transient_download_error(message)

@@ -434,17 +434,21 @@ async def _run_direct_download(
 ) -> None:
     trace = _SendTrace(uuid4().hex[:12], "direct", media_format, time_range, provider_for_log(url))
     trace.cache_outcome = "bypass" if skip_cache else "miss"
+    trace.history = context.application.bot_data.get("history")
     trace.event("start", source_url=url)
     cache = _cache(context)
     settings = _settings(context)
     if preferences is None:
         preferences = await _user_preferences(context, user_id)
+    trace.diagnostic.configure(settings, quality_policy, time_range)
     cache_quality = _cache_quality_policy(media_format, quality_policy)
 
     post = None
     if media_format in (MediaFormat.POST, MediaFormat.PHOTO):
         try:
+            trace.event("post_lookup")
             post = await _x_snapshot(context, url, media_format, preferences)
+            trace.diagnostic.post(post)
             cache_quality = post.key
         except DownloadError as exc:
             trace.event("failed", failure="post_lookup", level=logging.WARNING)
@@ -462,6 +466,8 @@ async def _run_direct_download(
         )
         if cached is not None:
             trace.cache_outcome = "hit"
+            trace.event("cached_delivery")
+            trace.describe_remote(cached)
             try:
                 await _edit_direct_status(status_message, strings.DIRECT_UPLOADING)
             except TelegramError:
@@ -546,7 +552,9 @@ async def _run_direct_download(
         user_lease.track_worker(context, worker)
 
     try:
+        trace.event("queued")
         work_lease = await _acquire_download_slot(context, settings.download_timeout_seconds)
+        trace.event("preparing")
         # Direct URL import skips clips (would fetch the whole video).
         if (
             time_range is None
@@ -565,6 +573,8 @@ async def _run_direct_download(
                 on_worker_registered=register_worker,
             )
             if direct_stream is not None:
+                trace.event("telegram_url_import")
+                trace.describe_remote(direct_stream)
                 ensure_full_media_duration(
                     direct_stream.duration, settings.max_media_duration_seconds
                 )
@@ -620,8 +630,11 @@ async def _run_direct_download(
                 future.result(timeout=5)
 
         download_started_at = time.monotonic()
+        trace.result = ""
+        trace.event("downloading")
         media = await download_media(
             x_snapshot=post,
+            diagnostics=trace.diagnostic if trace.history else None,
             url=url,
             download_dir=settings.download_dir,
             max_file_bytes=settings.max_file_bytes,
@@ -642,8 +655,10 @@ async def _run_direct_download(
             work_lease=work_lease,
             on_worker_registered=register_worker,
         )
+        trace.describe(media)
         trace.event("download", stage_started_at=download_started_at)
         await _edit_direct_progress(status_message, strings.DIRECT_UPLOADING)
+        trace.event("uploading")
         upload_started_at = time.monotonic()
         try:
             sent_msg = await _send_media_to_chat(
@@ -676,6 +691,9 @@ async def _run_direct_download(
         )
         await _remove_completed_direct_status(status_message)
         trace.event("complete")
+    except asyncio.CancelledError:
+        trace.event("cancelled")
+        raise
     except DownloadError as exc:
         trace.event("failed", failure=_download_failure_category(exc), level=logging.WARNING)
         await _edit_direct_status(status_message, str(exc) or strings.DIRECT_DOWNLOAD_FAILED)

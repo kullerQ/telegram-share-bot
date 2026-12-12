@@ -14,6 +14,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps
 
+from telegram_share_bot.diagnostics import codecs, record
+
 from .duration import ensure_full_media_duration
 from .models import DownloadedMedia, DownloadError, MediaKind
 from .transcode import _probe_video_file, _run_bounded_clip_ffmpeg
@@ -346,6 +348,10 @@ def movie(layout: Layout, canvas: Image.Image, limit: int, max_seconds: int) -> 
         duration = 3 + layout.scroll[2] / 42
     for slot in layout.slots:
         duration += sum(a.seconds for a in slot.items)
+    record(
+        f"Rendered video: {duration:.2f}s · scrolling: {bool(layout.scroll)} · "
+        f"carousel: {any(len(slot.items) > 1 for slot in layout.slots)}"
+    )
     ensure_full_media_duration(duration, max_seconds)
     seconds = math.ceil(duration)
     w, h = canvas.size
@@ -467,6 +473,7 @@ def movie(layout: Layout, canvas: Image.Image, limit: int, max_seconds: int) -> 
         timeout_seconds=max(1, int(layout.deadline - time.monotonic())),
     )
     probe = _probe_video_file(out, layout.deadline)
+    codecs(probe.video_codec, probe.audio_codec)
     if probe.display_dimensions != (w, h) or abs(probe.duration - duration) > 0.5:
         raise DownloadError("Could not verify the rendered X video.")
     return DownloadedMedia(

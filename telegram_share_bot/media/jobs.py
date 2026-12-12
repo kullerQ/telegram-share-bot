@@ -18,6 +18,7 @@ from telegram_share_bot.config import (
     DEFAULT_MAX_MEDIA_DURATION_SECONDS,
     DEFAULT_SLIDESHOW_IMAGES_LOOP,
 )
+from telegram_share_bot.diagnostics import Diagnostics, worker_scope
 from telegram_share_bot.media.files import _cleanup_dir
 from telegram_share_bot.media.loudness import normalize_quiet_audio as _normalize_quiet_audio
 from telegram_share_bot.media.models import (
@@ -86,6 +87,7 @@ async def download_media(
     max_media_duration_seconds: int = DEFAULT_MAX_MEDIA_DURATION_SECONDS,
     normalize_quiet_audio: bool = False,
     x_snapshot: Snapshot | None = None,
+    diagnostics: Diagnostics | None = None,
     on_normalizing: Callable[[], None] | None = None,
     on_optimizing: Callable[[], None] | None = None,
     work_lease: MediaWorkLease | None = None,
@@ -108,6 +110,10 @@ async def download_media(
         _remember_active_download_dir(path, active)
 
     def prepare_media(*args: Any, **kwargs: Any) -> DownloadedMedia:
+        with worker_scope(diagnostics):
+            return process_media(*args, **kwargs)
+
+    def process_media(*args: Any, **kwargs: Any) -> DownloadedMedia:
         if x_snapshot is not None:
             from uuid import uuid4
 
@@ -136,12 +142,15 @@ async def download_media(
         try:
             if on_normalizing is not None:
                 on_normalizing()
-            return _normalize_quiet_audio(
+            normalized = _normalize_quiet_audio(
                 media,
                 max_file_bytes=max_file_bytes,
                 deadline=active_lease.deadline,
                 abort_event=abort_event,
             )
+            if diagnostics is not None:
+                diagnostics.add(f"Audio normalized: {normalized.path != media.path}")
+            return normalized
         except BaseException:
             # This is still the tracked worker: its subprocess has stopped before cleanup.
             with contextlib.suppress(OSError):
@@ -256,7 +265,7 @@ def cleanup_stale_downloads(
         if mtime >= cutoff:
             continue
         try:
-            logger.info("Removing stale download directory: %s", child.name)
+            logger.debug("Removing stale download directory: %s", child.name)
             _cleanup_dir(child)
         except OSError:
             logger.debug("Could not remove stale download directory", exc_info=True)

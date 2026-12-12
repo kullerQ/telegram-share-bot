@@ -7,12 +7,14 @@ import logging
 import logging.handlers
 import os
 import re
+import time
 import traceback
 from pathlib import Path
 from types import TracebackType
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+from telegram_share_bot.log_archive import ArchiveHandler
 from telegram_share_bot.platforms.urls import media_source_for_log
 
 # httpx logs: HTTP Request: POST https://api.telegram.org/bot<TOKEN>/<method> "..."
@@ -137,10 +139,16 @@ def configure_logging(
     """Configure root logging with Telegram secret redaction and optional file logging."""
     root = logging.getLogger()
     root.setLevel(level)
+    # Keep Telegram update payloads and HTTP internals out of diagnostic mode.
+    mode = os.getenv("LOG_LEVEL", "INFO").strip().upper()
+    logging.getLogger("telegram_share_bot").setLevel(
+        logging.DEBUG if mode == "DEBUG" else level
+    )
 
     formatter = RedactTelegramBotUrlFormatter(
         fmt="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
+    formatter.converter = time.gmtime
     redact_filter = RedactTelegramBotUrlFilter()
 
     if not root.handlers:
@@ -168,12 +176,7 @@ def configure_logging(
                 for h in root.handlers
             )
             if not has_file_handler:
-                file_handler = logging.handlers.RotatingFileHandler(
-                    target_path,
-                    maxBytes=10 * 1024 * 1024,
-                    backupCount=3,
-                    encoding="utf-8",
-                )
+                file_handler = ArchiveHandler(target_path)
                 file_handler.setFormatter(formatter)
                 file_handler.addFilter(redact_filter)
                 root.addHandler(file_handler)

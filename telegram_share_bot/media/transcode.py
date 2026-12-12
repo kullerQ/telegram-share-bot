@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from telegram_share_bot import strings
+from telegram_share_bot.diagnostics import codecs, record
 from telegram_share_bot.media.formats import (
     _QUALITY_SAMPLE_SECONDS,
     _SOURCE_SIZE_MULTIPLIER,
@@ -90,7 +91,7 @@ def _run_bounded_clip_ffmpeg(
             ):
                 projected = _projected_transfer_seconds(elapsed, output_size, expected_bytes)
                 if projected is not None:
-                    logger.info(
+                    logger.debug(
                         "Clip video transfer estimate: format=%s projected=%.1fs target=%ds",
                         format_id,
                         projected,
@@ -104,6 +105,7 @@ def _run_bounded_clip_ffmpeg(
                 break
             except subprocess.TimeoutExpired:
                 continue
+        record(f"FFmpeg exit code: {return_code}")
         if return_code != 0 or not output.exists() or output.stat().st_size <= 0:
             raise DownloadError(strings.DOWNLOAD_FAILED_GENERIC, retryable=True)
         if output.stat().st_size > source_limit:
@@ -173,6 +175,7 @@ def _convert_audio_for_telegram(
             and output.exists()
             and 0 < output.stat().st_size <= max_file_bytes
         ):
+            record("Audio encoded as AAC")
             if output != path:
                 path.unlink(missing_ok=True)
             return output
@@ -244,6 +247,7 @@ def _probe_video_file(path: Path, deadline: float) -> _VideoProbe:
             timeout=min(10.0, remaining),
         )
         if result.returncode != 0:
+            record(f"FFmpeg probe exit code: {result.returncode}")
             raise ValueError("ffmpeg rejected the output")
         duration = 0.0
         video_codec = ""
@@ -344,9 +348,10 @@ def _optimize_video_file(
 ) -> PreparedVideo:
     """Verify video and fit H.264/AAC output to the budget in at most two encodes."""
     probe = _probe_video_file(path, deadline)
+    codecs(probe.video_codec, probe.audio_codec)
     source_size = path.stat().st_size
     if source_size <= max_file_bytes and probe.compatible and path.suffix.lower() == ".mp4":
-        logger.info(
+        logger.debug(
             "Video verified for Telegram: bytes=%d quality=%dx%d codec=%s",
             source_size,
             probe.width,
@@ -354,6 +359,7 @@ def _optimize_video_file(
             probe.video_codec,
         )
         width, height = probe.display_dimensions
+        record("Video optimization: original stream retained")
         return PreparedVideo(path, width, height)
     ffmpeg_bin = shutil.which("ffmpeg")
     if ffmpeg_bin is None:
@@ -364,7 +370,7 @@ def _optimize_video_file(
     video_rate = int(max_file_bytes * 8 * 0.94 / probe.duration) - audio_rate
     if video_rate <= 0:
         raise DownloadError(strings.DOWNLOAD_FIT_FFMPEG_FAILED)
-    logger.info(
+    logger.debug(
         "Optimizing video for Telegram: source_bytes=%d limit_bytes=%d "
         "quality=%dx%d source_codec=%s target_video_bps=%d",
         source_size,
@@ -440,10 +446,12 @@ def _optimize_video_file(
             timeout_seconds=max(1, int(remaining)),
         )
         output_probe = _probe_video_file(output, deadline)
+        record(f"Optimization {index}: video re-encoded: {not copy_video}")
+        codecs(output_probe.video_codec, output_probe.audio_codec)
         if not output_probe.compatible or (probe.audio_codec and not output_probe.audio_codec):
             raise DownloadError(strings.DOWNLOAD_FIT_FFMPEG_FAILED)
         output_size = output.stat().st_size
-        logger.info(
+        logger.debug(
             "Video optimization attempt %d: output_bytes=%d limit_bytes=%d quality=%dx%d",
             index,
             output_size,

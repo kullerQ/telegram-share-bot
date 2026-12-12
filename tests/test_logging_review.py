@@ -44,7 +44,7 @@ class TestLogRedaction(unittest.TestCase):
         ):
             with (
                 self.subTest(expected=expected),
-                self.assertLogs("telegram_share_bot.handlers") as logs,
+                self.assertLogs("telegram_share_bot.handlers", level="DEBUG") as logs,
             ):
                 trace = _SendTrace("op", "inline", MediaFormat.VIDEO, None, "test")
                 trace.event("start", source_url=raw)
@@ -112,6 +112,19 @@ class TestLogRedaction(unittest.TestCase):
             output = RedactTelegramBotUrlFormatter("%(message)s").format(record)
             self.assertEqual(output, "failed RuntimeError")
 
+    def test_everyday_trace_contains_only_start_and_outcome(self) -> None:
+        from telegram_share_bot.handlers.trace import _SendTrace
+        from telegram_share_bot.media.models import MediaFormat
+
+        trace = _SendTrace("test", "inline", MediaFormat.AUDIO, None, "youtube")
+        with self.assertLogs("telegram_share_bot.handlers", level="INFO") as logs:
+            for stage in ("start", "download", "audio_analysis", "upload", "complete"):
+                trace.event(stage)
+        self.assertEqual(len(logs.records), 2)
+        self.assertIn("stage=start", logs.output[0])
+        self.assertIn("stage=complete", logs.output[1])
+        self.assertNotIn("failure=none", logs.output[1])
+
     def test_concurrent_send_traces_keep_separate_operation_context(self) -> None:
         from telegram_share_bot.handlers.trace import _SendTrace
         from telegram_share_bot.media.models import MediaFormat
@@ -125,7 +138,7 @@ class TestLogRedaction(unittest.TestCase):
 
             await asyncio.gather(send("first-op", "youtube"), send("second-op", "tiktok"))
 
-        with self.assertLogs("telegram_share_bot.handlers", level="INFO") as logs:
+        with self.assertLogs("telegram_share_bot.handlers", level="DEBUG") as logs:
             asyncio.run(run())
         for operation, provider in (("first-op", "youtube"), ("second-op", "tiktok")):
             lines = [line for line in logs.output if f"op={operation} " in line]
@@ -152,7 +165,7 @@ class TestLogRedaction(unittest.TestCase):
                         if isinstance(h, logging.handlers.RotatingFileHandler)
                     ]
                     self.assertEqual(len(files), 1)
-                    self.assertEqual((files[0].maxBytes, files[0].backupCount), (10485760, 3))
+                    self.assertEqual(files[0].maxBytes, 10485760)
                     try:
                         raise RuntimeError("private caption password=secret")
                     except RuntimeError:

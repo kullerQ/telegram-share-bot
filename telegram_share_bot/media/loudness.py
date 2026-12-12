@@ -17,6 +17,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from telegram_share_bot import strings
+from telegram_share_bot.diagnostics import record
 from telegram_share_bot.media.models import DownloadedMedia, DownloadError, MediaKind
 
 logger = logging.getLogger(__name__)
@@ -162,7 +163,7 @@ def normalize_quiet_audio(
     no more than 24 LU above its measured integrated loudness.
     """
     if media.kind not in (MediaKind.AUDIO, MediaKind.VIDEO):
-        logger.info("Audio normalization skipped: kind=%s", media.kind.value)
+        logger.debug("Audio normalization skipped: kind=%s", media.kind.value)
         return media
 
     ffmpeg_bin = shutil.which("ffmpeg")
@@ -199,21 +200,23 @@ def normalize_quiet_audio(
         )
         measurement = _parse_measurement(stderr)
         if measurement is None:
-            logger.info("Audio normalization skipped: no audio stream or silence")
+            logger.debug("Audio normalization skipped: no audio stream or silence")
             return media
         input_lufs, true_peak_dbtp, input_lra, input_threshold = measurement
+        record(f"Audio measured: {input_lufs:.1f} LUFS, peak {true_peak_dbtp:.1f} dBTP")
     except _NoAudioStream:
-        logger.info("Audio normalization skipped: no audio stream")
+        logger.debug("Audio normalization skipped: no audio stream")
         return media
     except DownloadError as exc:
-        logger.info("Audio normalization measurement failed")
+        logger.debug("Audio normalization measurement failed")
         raise exc
 
     if input_lufs >= _QUIET_THRESHOLD_LUFS:
-        logger.info("Audio normalization skipped: integrated loudness %.1f LUFS", input_lufs)
+        logger.debug("Audio normalization skipped: integrated loudness %.1f LUFS", input_lufs)
         return media
     try:
         target_lufs = _target_lufs(input_lufs)
+        record(f"Normalization target: {target_lufs:.1f} LUFS")
     except ValueError as exc:
         raise DownloadError(strings.AUDIO_NORMALIZATION_FAILED, retryable=True) from exc
     target_lra = max(11.0, input_lra)
@@ -275,7 +278,7 @@ def normalize_quiet_audio(
             output.unlink(missing_ok=True)
         raise
 
-    logger.info(
+    logger.debug(
         "Audio normalization applied: input_loudness=%.1f LUFS true_peak=%.1f dBTP "
         "target=%.1f LUFS",
         input_lufs,

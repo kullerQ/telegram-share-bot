@@ -86,6 +86,8 @@ async def _prepare_inline_media(
     work_lease: MediaWorkLease | None = None
     keep_pending_for_retry = False
     trace = _SendTrace(uuid4().hex[:12], "inline", media_format, time_range, provider_for_log(url))
+    trace.history = context.application.bot_data.get("history")
+    trace.diagnostic.configure(settings, quality_policy, time_range)
     trace.event("start", source_url=url)
 
     missing = False
@@ -124,7 +126,9 @@ async def _prepare_inline_media(
     try:
         post = None
         if media_format in (MediaFormat.POST, MediaFormat.PHOTO):
+            trace.event("post_lookup")
             post = await _x_snapshot(context, url, media_format, preferences)
+            trace.diagnostic.post(post)
             cache_quality = post.key
         # 1. Attempt instant send from cache
         cached = (
@@ -138,6 +142,8 @@ async def _prepare_inline_media(
         )
         if cached is not None:
             trace.cache_outcome = "hit"
+            trace.event("cached_delivery")
+            trace.describe_remote(cached)
             try:
                 if inline_message_id in _cancelled_set(context):
                     return
@@ -185,7 +191,9 @@ async def _prepare_inline_media(
         # Try direct URL import via Telegram first (fastest, zero local upload bandwidth).
         # Skip for clips — that path would send the whole video.
         queue_started_at = time.monotonic()
+        trace.event("queued")
         work_lease = await _acquire_download_slot(context, settings.download_timeout_seconds)
+        trace.event("preparing")
         if time.monotonic() - queue_started_at >= 0.1:
             trace.event("queue", stage_started_at=queue_started_at)
         if (
@@ -207,6 +215,8 @@ async def _prepare_inline_media(
             )
             trace.event("discovery", stage_started_at=discovery_started_at)
             if direct_stream is not None:
+                trace.event("telegram_url_import")
+                trace.describe_remote(direct_stream)
                 ensure_full_media_duration(
                     direct_stream.duration, settings.max_media_duration_seconds
                 )
@@ -279,8 +289,11 @@ async def _prepare_inline_media(
         if inline_message_id in _cancelled_set(context):
             return
         download_started_at = time.monotonic()
+        trace.result = ""
+        trace.event("downloading")
         media = await download_media(
             x_snapshot=post,
+            diagnostics=trace.diagnostic if trace.history else None,
             url=url,
             download_dir=settings.download_dir,
             max_file_bytes=settings.max_file_bytes,
@@ -301,6 +314,7 @@ async def _prepare_inline_media(
             work_lease=work_lease,
             on_worker_registered=register_worker,
         )
+        trace.describe(media)
         trace.event("download", stage_started_at=download_started_at)
         if inline_message_id in _cancelled_set(context):
             return
@@ -310,6 +324,7 @@ async def _prepare_inline_media(
         )
         if missing:
             return
+        trace.event("uploading")
         upload_started_at = time.monotonic()
         try:
             file_id, title, kind, video_height = await _upload_for_file_id(
@@ -344,6 +359,7 @@ async def _prepare_inline_media(
             original_url=url,
             custom_caption=custom_caption,
         )
+        trace.event("inline_delivery")
         await context.bot.edit_message_media(
             media=_input_media(
                 file_id, title, kind, caption=caption, width=media.width, height=media.height
@@ -417,6 +433,8 @@ async def _prepare_inline_media(
     finally:
         if missing:
             trace.event("stopped", failure="inline_message_unavailable")
+        elif not trace.finished:
+            trace.event("cancelled")
         if missing or not keep_pending_for_retry:
             _pending_map(context).pop(result_id, None)
         if media is not None:

@@ -22,7 +22,7 @@ from telegram import (
     Message,
 )
 from telegram.constants import KeyboardButtonStyle
-from telegram.error import BadRequest, NetworkError, TelegramError
+from telegram.error import BadRequest, NetworkError, TelegramError, TimedOut
 from telegram.ext import ContextTypes
 
 from telegram_share_bot import strings
@@ -523,6 +523,9 @@ async def _send_media_to_chat(
 
     last_error: NetworkError | None = None
     for attempt in range(1, _UPLOAD_MAX_ATTEMPTS + 1):
+        if trace is not None:
+            trace.diagnostic.attempts = attempt
+            trace.diagnostic.add(f"Upload attempt {attempt}/{_UPLOAD_MAX_ATTEMPTS}")
         try:
             with path.open("rb") as file_obj:
                 upload = InputFile(file_obj, filename=path.name)
@@ -597,10 +600,13 @@ async def _send_media_to_chat(
             raise
         except NetworkError as exc:
             last_error = exc
+            if trace is not None:
+                cause = "timeout" if isinstance(exc, TimedOut) else "network"
+                trace.diagnostic.add(f"Upload attempt {attempt} failed: {cause}")
             if attempt >= _UPLOAD_MAX_ATTEMPTS:
                 break
             delay = _UPLOAD_RETRY_BASE_DELAY_SECONDS * attempt
-            logger.info(
+            logger.warning(
                 "Telegram upload retry op=%s stage=upload attempt=%s/%s delay_s=%.1f "
                 "category=network",
                 trace.operation_id if trace else "-",
