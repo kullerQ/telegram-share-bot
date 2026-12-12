@@ -35,6 +35,7 @@ from telegram_share_bot.platforms.urls import has_url_credentials, x_target
 from telegram_share_bot.storage.media_cache import CachedMedia
 from telegram_share_bot.storage.user_settings import CaptionPreference, UserSharingSettings
 
+from . import rich_settings
 from .delivery import (
     _file_id_and_kind_from_message,
     _send_cached_media_to_chat,
@@ -116,6 +117,8 @@ async def settings_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         return
     preferences = await _user_preferences(context, user_id)
     assert user_id is not None
+    if await rich_settings.show(context.bot, user_id, preferences, _settings(context)):
+        return
     await message.reply_text(
         _settings_text(preferences, _settings(context)),
         reply_markup=_settings_keyboard(user_id, preferences, _settings(context)),
@@ -143,7 +146,11 @@ async def settings_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
     store = _user_settings_store(context)
     panel = "main"
-    if field == "menu" and value in {"main", "x", "languages", "more"}:
+    if field == "menu" and value == "close":
+        await query.answer()
+        await query.delete_message()
+        return
+    if field == "menu" and value in {"main", "x", "languages", "more", "confirm"}:
         preferences = await store.get(user_id)
         panel = value
     elif field in X_OPTIONS and value in X_OPTIONS[field]:
@@ -178,7 +185,12 @@ async def settings_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         return
 
     await query.answer(text=strings.SETTINGS_SAVED if field != "menu" else None)
-    if panel == "main":
+    if isinstance(query.message, Message) and query.message.chat.id == user_id:
+        if await rich_settings.show(
+            context.bot, user_id, preferences, _settings(context), panel, query.message.message_id
+        ):
+            return
+    if panel in {"main", "confirm"}:
         text = _settings_text(preferences, _settings(context))
         keyboard = _settings_keyboard(user_id, preferences, _settings(context))
     else:

@@ -13,6 +13,7 @@ from telegram_share_bot.media.models import MediaFormat, VideoQualityPolicy
 
 
 class CaptionPreference(str, Enum):
+    OFF = "off"
     MEDIA_TITLE = "media-title"
     CUSTOM = "custom"
 

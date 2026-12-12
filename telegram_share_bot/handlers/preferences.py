@@ -87,6 +87,8 @@ def _resolve_user_caption(
     original_url: str,
     custom_caption: str | None,
 ) -> _RenderedCaption:
+    if preferences.caption is CaptionPreference.OFF:
+        return _RenderedCaption(None)
     if preferences.caption is None:
         if settings.caption_mode is CaptionMode.MEDIA:
             return _linked_title_caption(media_title, original_url)
@@ -136,7 +138,9 @@ def _settings_text(preferences: UserSharingSettings, settings: Settings) -> str:
             "a clickable title linked to the original video",
         ),
         caption_note=(
-            "\n<i>Captions are off until you choose an option.</i>" if caption is None else ""
+            "\n<i>Captions are off until you choose an option.</i>"
+            if caption in (None, CaptionPreference.OFF)
+            else ""
         ),
         format_unspecified=option(
             preferences.default_format is None,
