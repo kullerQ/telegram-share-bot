@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 from telegram.error import BadRequest, NetworkError
+from yt_dlp.utils import ExtractorError
 
 from telegram_share_bot import strings
 from telegram_share_bot.media.models import DownloadError, TimeRange, VideoQualityPolicy
@@ -101,6 +102,9 @@ def codecs(video: str, audio: str | None) -> None:
 
 # Return fixed categories only. Telegram and extractor errors can echo user input.
 _REASON = {
+    strings.VIDEO_UNAVAILABLE: "no playable video",
+    "X media exceeds the download limit.": "X download size limit",
+    strings.AUDIO_UNAVAILABLE: "no playable audio",
     strings.DOWNLOAD_BUSY: "queue full",
     strings.DOWNLOAD_CLIP_OUT_OF_BOUNDS: "clip outside video",
     strings.DOWNLOAD_FIT_FFMPEG_FAILED: "video optimization failed",
@@ -115,6 +119,19 @@ _REASON = {
 }
 
 
+def extraction_reason(error: BaseException | None) -> str | None:
+    """Never include free-form provider text in a diagnostic report."""
+    if not isinstance(error, ExtractorError) or not error.expected:
+        return None
+    if error.orig_msg == "No video could be found in this tweet":
+        return "no video in X metadata"
+    if match := re.fullmatch(r"Video #([1-9][0-9]?) is unavailable", error.orig_msg):
+        return f"video #{match[1]} unavailable"
+    if match := re.fullmatch(r"Media #([1-9][0-9]?) is not a video", error.orig_msg):
+        return f"attachment #{match[1]} is not a video"
+    return None
+
+
 def exception_details(exc: BaseException | None) -> str:
     lines = []
     seen: set[int] = set()
@@ -123,6 +140,8 @@ def exception_details(exc: BaseException | None) -> str:
         name = type(exc).__name__
         label = "Exception" if len(seen) == 1 else "Cause"
         lines.append(f"{label}: {name if re.fullmatch('[A-Za-z_]{1,64}', name) else 'unknown'}")
+        if reason := extraction_reason(exc):
+            lines.append(f"yt-dlp: {reason}")
         if isinstance(exc, httpx.HTTPStatusError):
             lines.append(f"HTTP status: {exc.response.status_code}")
         if isinstance(exc, DownloadError):

@@ -16,6 +16,7 @@ import httpx
 from yt_dlp.utils import ExtractorError
 
 from telegram_share_bot import strings
+from telegram_share_bot.diagnostics import record
 from telegram_share_bot.media.duration import ensure_full_media_duration
 from telegram_share_bot.media.models import (
     DownloadedMedia,
@@ -113,7 +114,9 @@ async def _fetch(
     try:
         async with asyncio.timeout(deadline - time.monotonic()), client() as c:
             data = await _lookup(c, post_id, "")
+            record("FxEmbed: public metadata received")
             item, handle = _select(data, index)
+            record("FxEmbed: playable attachment selected")
             ensure_full_media_duration(item.get("duration"), max_duration)
             remaining = source_limit
             oversized = False
@@ -132,6 +135,7 @@ async def _fetch(
                                 if remaining < 0:
                                     raise DownloadError("X media exceeds the download limit.")
                                 stream.write(chunk)
+                        record(f"FxEmbed: downloaded {source_limit - remaining} bytes")
                         return handle, item["type"] != "video"
                 except httpx.HTTPStatusError as exc:
                     if exc.response.status_code != 404:
