@@ -245,6 +245,14 @@ Use **← Overview** to leave live activity, including while paused. Short repor
 
 Monitoring is read-only. Protected messages reduce forwarding, but anyone with access to the authorized Telegram account may read them. Access attempts are logged separately under the admin audit logger without account IDs. No raw file or shell access is exposed.
 
+### Diagnostic reports
+
+In a private `/admin` panel, open Requests or Issues, then select a numbered send. **Diagnostic report** sends a separate copyable code block. **Download .txt** sends the same UTF-8 snapshot as a document. Reports longer than 4,000 UTF-16 units automatically use a file. Both exports are deliberately forwardable. Review public source links before sharing. Closing the panel or expiring a snapshot does not erase exported Telegram messages.
+
+New sends capture their effective settings, version, sanitized link, timing, delivery path and available media measurements before cleanup. Failure snapshots include exception classes and module locations without exception messages, raw subprocess output, credentials, private captions or Telegram identifiers. Worker facts are bounded to 48 entries. Cache hits have fewer measurements. Disk space is sampled when the history batch is written. Existing history has no retroactive snapshots.
+
+Snapshots live in the monitoring database and follow `LOG_DIAGNOSTICS_RETENTION_DAYS` (seven days by default), capped by request retention. The release image records the Git revision. For local builds pass `--build-arg BOT_REVISION=<commit SHA>` to Docker Compose build if needed. Unknown revisions are explicitly labeled.
+
 ### Incident alerts
 
 With administrators configured, alerts default to enabled. Set `MONITORING_ALERTS=false` to disable them. Each administrator must first open the bot privately. Alerts go only to those accounts, without source links or message text. A provider incident opens after `ALERT_FAILURE_COUNT` failures (default 5, maximum 100) within ten minutes and resolves after three consecutive successful sends. Errors are grouped over ten minutes. Unclean restarts, an unavailable history database, free space below 512 MiB, sustained queueing and a minute without successful Telegram polling are also monitored. Recovery is reported when a condition clears.

@@ -80,7 +80,7 @@ You can also use a YouTube link with `?t=` or `start=` to specify the clip's sta
 
 **X posts** — Paste a public `x.com/user/status/123` link and choose **Post** in private chat or inline. You can also send `/post <link>` privately. Text and single images become photos. Video, carousels and scrolling text become MP4s. Numbered `/video/1` links keep the usual media options and `/photo/1` selects just that photo. Under **X Post settings**, choose a theme and translation preferences. The default is dark with English translation when available. Post rendering uses FxEmbed for public post data and translation.
 
-For private monitoring, configure `ADMIN_USER_IDS` and send `/admin` in a private chat. This enables local request history and grouped incident alerts for the specified accounts. See [retention, privacy and alert settings](docs/README.md#request-history).
+For private monitoring, configure `ADMIN_USER_IDS` and send `/admin` in a private chat. This enables local request history and grouped incident alerts for the specified accounts. Select a request or issue to export its [diagnostic report](docs/README.md#diagnostic-reports). See [retention, privacy and alert settings](docs/README.md#request-history).
 
 Use `/settings` to customize the default format, video quality, and captions. Commands such as `/video`, `/video best`, `/video balanced`, and `/audio` override the format or quality for a single request.
 

@@ -4,6 +4,7 @@
 # Builder: install Python deps into an isolated venv (kept out of the final
 # image's build tooling / pip caches).
 # ---------------------------------------------------------------------------
+ARG FFMPEG_VERSION=9.0.1
 FROM python:3.11-alpine AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -28,7 +29,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
 # Source: mwader/static-ffmpeg (hardened static PIE, multi-arch).
 # The ffmpeg binary also verifies streams before videos are sent to Telegram.
 # ---------------------------------------------------------------------------
-FROM mwader/static-ffmpeg:9.0.1 AS ffmpeg-src
+FROM mwader/static-ffmpeg:${FFMPEG_VERSION} AS ffmpeg-src
 FROM alpine:3.21 AS ffmpeg
 
 COPY --from=ffmpeg-src /ffmpeg /ffmpeg
@@ -59,6 +60,9 @@ RUN addgroup -g 1000 appgroup \
     && chown -R appuser:appgroup /app
 
 COPY --from=builder /opt/venv /opt/venv
+ARG BOT_REVISION=unknown
+ARG FFMPEG_VERSION
+ENV BOT_REVISION=$BOT_REVISION FFMPEG_VERSION=$FFMPEG_VERSION
 COPY VERSION /app/VERSION
 COPY --chown=appuser:appgroup telegram_share_bot /app/telegram_share_bot
 

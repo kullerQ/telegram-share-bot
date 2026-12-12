@@ -113,6 +113,52 @@ class AdminTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(sent["protect_content"])
         self.assertIn("<pre>&lt;test&gt;</pre>", formatted("warnings:0", "UTC\n\n<test>"))
 
+    async def test_report_and_file_require_active_owner_and_existing_snapshot(self):
+        for op, details in [("abc", "test <&>"), ("long", "a" * 4100), ("old", "")]:
+            self.h.record(
+                Event(
+                    op,
+                    time.time(),
+                    "x",
+                    "inline",
+                    "post",
+                    "",
+                    "complete",
+                    1,
+                    "miss",
+                    "none",
+                    "",
+                    "timeline",
+                    diagnostics=details,
+                ),
+                True,
+            )
+        self.h.flush()
+        await self.panel.open(self.update, self.context)
+        s = self.panel.sessions[42]
+        for op in ("old", "abc", "long"):
+            _, rows = self.panel.page(s, "op:" + op)
+            s.keyboard(rows)
+            if op == "old":
+                self.assertNotIn("report:old", s.actions)
+                continue
+            self.q.data = f"adm:{s.token}:report:{op}"
+            if op == "abc":
+                self.update.effective_user.id = 43
+                await self.panel.callback(self.update, self.context)
+                self.bot.send_message.assert_awaited_once()
+                self.update.effective_user.id = 42
+                await self.panel.callback(self.update, self.context)
+                sent = self.bot.send_message.await_args.kwargs
+                self.assertIn("test &lt;&amp;&gt;", sent["text"])
+                self.assertFalse(sent["protect_content"])
+                self.q.data = f"adm:{s.token}:file:{op}"
+            await self.panel.callback(self.update, self.context)
+            doc = self.bot.send_document.await_args.kwargs
+            self.assertEqual(doc["filename"], f"diagnostic_{op}.txt")
+            self.assertEqual(doc["chat_id"], 42)
+            self.assertEqual(doc["document"].decode(), self.h.diagnostic_report(op))
+
     def test_pages_use_only_safe_history(self):
         s = Session()
         for i in range(7):

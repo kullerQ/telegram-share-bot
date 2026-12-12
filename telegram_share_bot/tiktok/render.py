@@ -17,6 +17,7 @@ from telegram_share_bot.config import (
     DEFAULT_SLIDESHOW_IMAGES_LOOP,
     DEFAULT_SLIDESHOW_SLIDE_MS,
 )
+from telegram_share_bot.diagnostics import record
 from telegram_share_bot.media.duration import ensure_full_media_duration
 from telegram_share_bot.media.models import DownloadedMedia, DownloadError, MediaKind
 from telegram_share_bot.media.network import create_youtube_dl
@@ -229,6 +230,10 @@ def build_slideshow_video(
     if audio_path is not None and (audio_duration is None or audio_duration <= 0):
         audio_duration = _probe_media_duration(audio_path)
 
+    record(
+        f"TikTok slides: {len(image_paths)} · audio: {audio_path is not None} · "
+        f"slide seconds: {per_slide} · loop: {images_loop}"
+    )
     total, slide_durations = plan_slideshow_timeline(
         len(image_paths),
         per_slide,
