@@ -20,6 +20,7 @@ from telegram.constants import ChatType
 from telegram.error import BadRequest, TelegramError
 from telegram.ext import ContextTypes
 
+from telegram_share_bot import rich, rich_admin
 from telegram_share_bot.monitoring import DAY, TERMINAL, VERSION, Event, History
 
 audit = logging.getLogger("telegram_share_bot.admin.audit")
@@ -300,13 +301,38 @@ class Panel:
         if previous:
             previous.stop()
         self.sessions[user] = session
+        if await self.rich_page(context.bot, user, session, "home"):
+            return
         text, rows = await asyncio.to_thread(self.page, session, "home")
         sent = await context.bot.send_message(
             chat_id=user, text=text, reply_markup=session.keyboard(rows), protect_content=True
         )
         session.message = sent.message_id
 
+    async def rich_page(self, bot: Any, user: int, s: Session, key: str) -> bool:
+        view: rich_admin.View | None
+        if key == "home":
+            view = await asyncio.to_thread(rich_admin.dashboard, self.history, s.token)
+        elif key.startswith("op:"):
+            view = await asyncio.to_thread(
+                rich_admin.diagnostic, self.history, s.token, key.split(":")[1], s.back
+            )
+            if view is None:
+                return False
+        else:
+            return False
+        sent = await rich.deliver(bot, user, view.html, message=s.message or None, protected=True)
+        if sent is None:
+            return False
+        s.message = sent
+        s.actions = view.actions
+        if key == "home":
+            s.back = "home"
+        return True
+
     async def refresh(self, bot: Any, user: int, s: Session, key: str) -> None:
+        if await self.rich_page(bot, user, s, key):
+            return
         text, rows = await asyncio.to_thread(self.page, s, key)
         try:
             await bot.edit_message_text(
