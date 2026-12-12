@@ -63,25 +63,45 @@ def icon(i: int, color: str) -> Image.Image:
         line((61, 62), (78, 79), (95, 62))
         line((78, 78), (78, 30), (70, 21), (43, 21))
     elif i == 2:
-        pts = []
-        for step in range(101):
-            a = step * math.pi / 50
-            pts.append(
-                (
-                    48 + round(39 * math.sin(a) ** 3),
-                    42
-                    - round(
-                        2.4
-                        * (
-                            13 * math.cos(a)
-                            - 5 * math.cos(2 * a)
-                            - 2 * math.cos(3 * a)
-                            - math.cos(4 * a)
-                        )
-                    ),
-                )
-            )
-        line(*pts)
+        # Mirror the two contours so the lobes meet at a V and the sides
+        # taper smoothly to the tip, even at small Telegram preview sizes.
+        def contour(half: list[tuple[int, int]]) -> list[tuple[int, int]]:
+            return half + [(95 - x, y) for x, y in reversed(half)]
+
+        outer = [
+            (47, 22),
+            (42, 17),
+            (36, 14),
+            (30, 13),
+            (23, 14),
+            (17, 17),
+            (12, 22),
+            (9, 28),
+            (8, 35),
+            (9, 43),
+            (12, 51),
+            (17, 58),
+            (24, 66),
+            (34, 74),
+            (47, 83),
+        ]
+        inner = [
+            (47, 33),
+            (38, 24),
+            (34, 22),
+            (30, 21),
+            (25, 22),
+            (21, 24),
+            (18, 28),
+            (16, 35),
+            (17, 42),
+            (20, 49),
+            (25, 56),
+            (33, 64),
+            (47, 74),
+        ]
+        d.polygon(contour(outer), fill=color)
+        d.polygon(contour(inner), fill=(0, 0, 0, 0))
     else:
         line((20, 87), (20, 16), (24, 12), (72, 12), (76, 16), (76, 87), (48, 68), (20, 87))
     return im.resize((36, 36), Image.Resampling.LANCZOS)

@@ -56,7 +56,8 @@ class Snapshot:
     def key(self) -> str:
         # Exclude expiring CDN query strings. Include every visible value and media order.
         visible = self.posts[0].media[self.photo_index - 1] if self.photo_index else self
-        return "x1-" + hashlib.sha256(repr(visible).encode()).hexdigest()[:32]
+        version = "x1-" if self.photo_index else "x2-"
+        return version + hashlib.sha256(repr(visible).encode()).hexdigest()[:32]
 
 
 def client() -> httpx.AsyncClient:
