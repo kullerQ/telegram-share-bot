@@ -33,6 +33,38 @@ class Attachment:
 
 
 @dataclass(frozen=True)
+class Poll:
+    choices: tuple[tuple[str, int], ...]
+    status: str
+
+    @property
+    def votes(self) -> int:
+        return sum(count for _, count in self.choices)
+
+
+def _parse_poll(data: object) -> Poll | None:
+    if not isinstance(data, dict):
+        return None
+    items = data.get("choices")
+    if not isinstance(items, list) or not 2 <= len(items) <= 4:
+        return None
+    choices = []
+    for item in items:
+        if not isinstance(item, dict):
+            return None
+        label, votes = item.get("label"), item.get("count")
+        if not isinstance(label, str) or not label.strip() or len(label) > 256:
+            return None
+        if type(votes) is not int or not 0 <= votes < 2**63:
+            return None
+        choices.append((" ".join(label.split()), votes))
+    status = data.get("time_left_en")
+    if not isinstance(status, str) or len(status) > 80:
+        status = ""
+    return Poll(tuple(choices), status.strip())
+
+
+@dataclass(frozen=True)
 class Post:
     author: str
     handle: str
@@ -44,6 +76,7 @@ class Post:
     timestamp: int
     counts: tuple[int | None, ...]
     media: tuple[Attachment, ...]
+    poll: Poll | None = None
 
 
 @dataclass(frozen=True)
@@ -110,6 +143,7 @@ def parse_post(data: dict[str, Any], language: str) -> Post:
         int(data.get("created_timestamp") or 0),
         counts,
         tuple(attachments),
+        _parse_poll(data.get("poll")),
     )
 
 

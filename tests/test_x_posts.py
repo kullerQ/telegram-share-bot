@@ -27,6 +27,11 @@ from telegram_share_bot.storage.media_cache import MediaCache, _cache_key
 from telegram_share_bot.storage.user_settings import UserSettingsStore, UserSharingSettings
 
 URL = "https://x.com/example/status/123"
+POLL = {
+    "choices": [{"label": "First", "count": 6426}, {"label": "Second", "count": 7981}],
+    "total_votes": 14407,
+    "time_left_en": "17 hours left",
+}
 DATA = {
     "type": "status",
     "id": "123",
@@ -40,6 +45,39 @@ DATA = {
 
 
 class TestSnapshot(unittest.IsolatedAsyncioTestCase):
+    async def test_poll_updates_refresh_the_post_and_quote(self):
+        for quoted in (True, False):
+
+            def payload(poll, quoted=quoted):
+                post = dict(DATA, poll=poll)
+                return dict(DATA, quote=post) if quoted else post
+
+            updated = dict(POLL, choices=[dict(c, count=c["count"] + 1) for c in POLL["choices"]])
+            final = dict(POLL, time_left_en="Final results")
+            with patch(
+                "telegram_share_bot.media.x_source._lookup",
+                side_effect=[payload(p) for p in (POLL, updated, final, POLL)],
+            ):
+                snapshots = [
+                    await snapshot(URL, MediaFormat.POST, UserSharingSettings()) for _ in range(4)
+                ]
+            self.assertEqual(snapshots[0].posts[-1].poll.votes, 14407)
+            self.assertEqual(len({s.key for s in snapshots}), 3)
+            self.assertEqual(snapshots[0].key, snapshots[-1].key)
+
+    def test_bad_poll_preserves_post(self):
+        for bad in (
+            None,
+            [],
+            [None, None],
+            [{"label": "A", "count": -1}] * 2,
+            [{"label": "A", "count": True}] * 2,
+            [{"label": "A"}] * 2,
+        ):
+            post = parse_post(dict(DATA, poll={"choices": bad}), "en")
+            self.assertIsNone(post.poll)
+            self.assertEqual(post.text, "Bonjour")
+
     def test_attachment_position_survives_normalization(self):
         self.assertEqual(x_target(URL + "?s=20"), ("123", "post", 0))
         self.assertEqual(
@@ -206,7 +244,7 @@ class TestPostDelivery(unittest.IsolatedAsyncioTestCase):
         path = work / "post.jpg"
         path.write_bytes(b"jpeg")
         media = DownloadedMedia(path, "Post", MediaKind.PHOTO, None, 1080, 360)
-        s = Snapshot((parse_post(DATA, "en"),), "dark", "translated", "en")
+        s = Snapshot((parse_post(dict(DATA, poll=POLL), "en"),), "dark", "translated", "en")
         kwargs = dict(url=URL, user_id=42, media_format=MediaFormat.POST)
         with (
             patch("telegram_share_bot.handlers.state.snapshot", return_value=s),
@@ -238,6 +276,34 @@ class TestPostDelivery(unittest.IsolatedAsyncioTestCase):
 
 
 class TestLayout(unittest.TestCase):
+    def test_poll_labels_and_proportional_fills(self):
+        post = parse_post(dict(DATA, poll=POLL), "")
+        for theme in ("light", "dark"):
+            layout = Layout(replace(self.s, theme=theme), self.root, self.deadline, self.abort)
+            with patch.object(layout, "text", wraps=layout.text) as labels:
+                layout.poll(post.poll, 0, 0, 1000)
+            self.assertEqual(
+                [call.args[0] for call in labels.call_args_list],
+                ["First", "44.6%", "Second", "55.4%", "14,407 votes · 17 hours left"],
+            )
+            first, second = layout.parts[0][2], layout.parts[3][2]
+            self.assertNotEqual(first.getpixel((500, 40)), second.getpixel((500, 40)))
+            self.assertEqual(first.getpixel((100, 40)), second.getpixel((500, 40)))
+
+    def test_empty_and_closed_polls_render_in_quotes(self):
+        for votes in (0, 1):
+            choices = [{"label": str(i), "count": votes if i == 0 else 0} for i in range(4)]
+            poll = dict(choices=choices, time_left_en="Final results")
+            quote = parse_post(dict(DATA, poll=poll), "")
+            s = replace(self.s, posts=(self.post, quote))
+            layout = Layout(s, self.root, self.deadline, self.abort)
+            with patch.object(layout, "text", wraps=layout.text) as labels:
+                layout.compose()
+            values = [call.args[0] for call in labels.call_args_list]
+            self.assertEqual(values.count("0.0%"), 4 - votes)
+            self.assertEqual(values.count("100.0%"), votes)
+            self.assertIn(("1 vote" if votes else "0 votes") + " · Final results", values)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

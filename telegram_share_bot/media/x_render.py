@@ -19,7 +19,7 @@ from telegram_share_bot.diagnostics import codecs, record
 from .duration import ensure_full_media_duration
 from .models import DownloadedMedia, DownloadError, MediaKind
 from .transcode import _probe_video_file, _run_bounded_clip_ffmpeg
-from .x_source import Post, Snapshot, fetch_assets
+from .x_source import Poll, Post, Snapshot, fetch_assets
 
 log = logging.getLogger(__name__)
 WIDTH = 1080
@@ -240,6 +240,36 @@ class Layout:
             self.parts.append((x, y + offset, label))
         return y + total
 
+    def poll(self, poll: Poll, y: int, x: int, w: int) -> int:
+        total = poll.votes
+        fill = "#cfd9de" if self.s.theme == "light" else "#4d4d4d"
+        for label, votes in poll.choices:
+            fraction = votes / total if total else 0
+            name = self.text(label, 28, w - 220, wrap=True)
+            percent = self.text(f"{fraction:.1%}", 28, 140)
+            percent = percent.crop(percent.getbbox())
+            h = max(84, name.height + 32)
+            bar = Image.new("RGBA", (w, h), self.bg)
+            bar.paste(fill, (0, 0, round(w * fraction), h))
+            bar.putalpha(mask(bar.size, h // 2))
+            ImageDraw.Draw(bar).rounded_rectangle(
+                (0, 0, w - 1, h - 1), h // 2, outline=self.border, width=2
+            )
+            self.parts.extend(
+                [
+                    (x, y, bar),
+                    (x + 32, y + (h - name.height) // 2, name),
+                    (x + w - 32 - percent.width, y + (h - percent.height) // 2, percent),
+                ]
+            )
+            y += h + 14
+        summary = f"{total:,} vote" if total == 1 else f"{total:,} votes"
+        if poll.status:
+            summary += " · " + poll.status
+        footer = self.text(summary, 25, w, muted=True)
+        self.parts.append((x, y, footer))
+        return y + footer.height + 22
+
     def attachments(self, p: Post, i: int, y: int, x: int, w: int) -> int:
         if not p.media:
             return y
@@ -288,6 +318,8 @@ class Layout:
             w = WIDTH - 2 * x
             y = self.author(p, i, y, x, w)
             y = self.body(p, i, y, x, w)
+            if p.poll:
+                y = self.poll(p.poll, y, x, w)
             y = self.attachments(p, i, y, x, w)
         if y > 4800:
             raise DownloadError("This combination of quoted content is too tall to render.")
