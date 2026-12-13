@@ -52,10 +52,10 @@ COPY --from=ffmpeg /ffmpeg /usr/local/bin/ffmpeg
 
 WORKDIR /app
 
-# Prefer flat Twemoji artwork for emoji runs. Noto covers missing glyphs.
-ADD --checksum=sha256:6d90152ee0d29e82fe2a87793af5aa4b7ad13e6538360889e141e81ed299ee8e --chmod=0644 \
-    https://github.com/mozilla/twemoji-colr/releases/download/v0.7.0/Twemoji.Mozilla.ttf \
-    /usr/share/fonts/Twemoji.Mozilla.ttf
+# Prefer Fluent 3D artwork for emoji runs. Noto covers missing glyphs.
+ADD --checksum=sha256:92fa8afa61db3d73cfba98441f1a723dbc7eec3adeda755bd2ea17a9d804ea6b --chmod=0644 \
+    https://raw.githubusercontent.com/wasi-master/wmkeyboard-addon-repository/8339ee23e4fa813353aaf0a68dc6b336d1b068b3/fonts/fluent-emoji.ttf \
+    /usr/share/fonts/FluentEmojiColor.ttf
 COPY 99-x-emoji.conf /etc/fonts/conf.d/99-x-emoji.conf
 
 # X posts use Noto Sans regular and bold, including real CJK bold for author names.
