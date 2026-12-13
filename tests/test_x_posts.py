@@ -45,6 +45,30 @@ DATA = {
 
 
 class TestSnapshot(unittest.IsolatedAsyncioTestCase):
+    async def test_affiliation_requires_matching_author_and_trusted_badge(self):
+        author = dict(DATA["author"], id="77", verification={"verified": True})
+        data = dict(DATA, author=author)
+        url = "https://pbs.twimg.com/profile_images/123/logo.jpg"
+        keys = []
+        for author_id, image, expected in (
+            ("77", url, url),
+            ("88", url, ""),
+            ("77", "https://example.com/profile_images/logo.jpg", ""),
+        ):
+            label = {"user_label_type": "BusinessLabel", "badge": {"url": image}}
+            user = {"id_str": author_id, "highlighted_label": label}
+            with (
+                patch("telegram_share_bot.media.x_source._lookup", return_value=data),
+                patch("telegram_share_bot.media.x_source.syndication",
+                      return_value={"id_str": "123", "user": user}),
+            ):
+                result = await snapshot(URL, MediaFormat.POST, UserSharingSettings())
+            self.assertEqual(result.posts[0].affiliation, expected)
+            self.assertTrue(result.posts[0].verified)
+            keys.append(result.key)
+        self.assertNotEqual(keys[0], keys[1])
+        self.assertEqual(keys[1], keys[2])
+
     async def test_poll_updates_refresh_the_post_and_quote(self):
         for quoted in (True, False):
 

@@ -48,6 +48,21 @@ def mask(size: tuple[int, int], radius: int) -> Image.Image:
     return result.resize(size, Image.Resampling.LANCZOS)
 
 
+def verification_badge(size: int, background: str) -> Image.Image:
+    # Overlapping lobes keep the scalloped outline smooth at quote size.
+    badge = Image.new("RGBA", (128, 128))
+    draw = ImageDraw.Draw(badge)
+    blue = "#1d9bf0"
+    draw.ellipse((10, 10, 118, 118), blue)
+    for i in range(10):
+        angle = math.tau * i / 10
+        x = 64 + round(43 * math.sin(angle))
+        y = 64 + round(43 * math.cos(angle))
+        draw.ellipse((x - 20, y - 20, x + 20, y + 20), blue)
+    draw.line([(35, 65), (55, 84), (94, 43)], background, 12, joint="curve")
+    return badge.resize((size, size), Image.Resampling.LANCZOS)
+
+
 def icon(i: int, color: str) -> Image.Image:
     im = Image.new("RGBA", (96, 96))
     d = ImageDraw.Draw(im)
@@ -196,15 +211,27 @@ class Layout:
                 pass
         avatar.putalpha(mask(avatar.size, side // 2))
         self.parts.append((x, y, avatar))
-        name = self.text(p.author, 27 if not i else 23, w - side - 62, bold=True)
         tx = x + side + 14
-        self.parts.append((tx, y - 2, name))
+        size = 25 if not i else 21
+        badges = []
         if p.verified:
-            badge = Image.new("RGBA", (32, 32))
-            d = ImageDraw.Draw(badge)
-            d.ellipse((1, 1, 31, 31), "#1d9bf0")
-            d.line([(8, 16), (14, 22), (24, 10)], "white", 4)
-            self.parts.append((tx + (name.getbbox() or (0, 0, 0, 0))[2] + 8, y, badge))
+            badges.append(verification_badge(size, self.bg))
+        affiliation = self.root / f"affiliation{i}.png"
+        if p.affiliation and affiliation.exists():
+            try:
+                logo = ImageOps.fit(photo(affiliation), (size, size), Image.Resampling.LANCZOS)
+                logo.putalpha(mask(logo.size, size // 5))
+                badges.append(logo)
+            except (OSError, ValueError, DownloadError):
+                pass
+        gap = 7
+        available = w - side - 20 - len(badges) * (size + gap)
+        name = self.text(p.author, 27 if not i else 23, available, bold=True)
+        self.parts.append((tx, y - 2, name))
+        right = tx + (name.getbbox() or (0, 0, 0, 0))[2]
+        for badge in badges:
+            self.parts.append((right + gap, y + (name.height - size) // 2 - 2, badge))
+            right += size + gap
         self.parts.append(
             (
                 tx,
