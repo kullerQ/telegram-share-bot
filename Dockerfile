@@ -52,6 +52,12 @@ COPY --from=ffmpeg /ffmpeg /usr/local/bin/ffmpeg
 
 WORKDIR /app
 
+# Prefer flat Twemoji artwork for emoji runs. Noto covers missing glyphs.
+ADD --checksum=sha256:6d90152ee0d29e82fe2a87793af5aa4b7ad13e6538360889e141e81ed299ee8e --chmod=0644 \
+    https://github.com/mozilla/twemoji-colr/releases/download/v0.7.0/Twemoji.Mozilla.ttf \
+    /usr/share/fonts/Twemoji.Mozilla.ttf
+COPY 99-x-emoji.conf /etc/fonts/conf.d/99-x-emoji.conf
+
 # X posts use Noto Sans regular and bold, including real CJK bold for author names.
 # Prune in the install layer so unused faces never enter the image.
 RUN apk add --no-cache pango-tools font-noto font-noto-cjk font-noto-emoji \

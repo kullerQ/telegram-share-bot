@@ -52,4 +52,9 @@ with TemporaryDirectory() as tmp:
     for bold in (False, True):
         image = layout.text(sample, 27, 700, bold=bold, wrap=True)
         assert image.getbbox(), "Empty X post text"
+        # Noto also renders a heart, but only Twemoji has this flat purple fill.
+        heart = layout.text("\U0001f49c", 27, 100, bold=bold)
+        assert sum(1 for pixel in heart.get_flattened_data() if pixel == (170, 142, 214, 255)) > 200, (
+            "X post emoji font fallback changed", bold
+        )
 PY

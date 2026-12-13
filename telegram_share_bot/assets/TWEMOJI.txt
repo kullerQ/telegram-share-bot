@@ -1,0 +1,5 @@
+Twemoji Mozilla v0.7.0 is distributed unchanged in the Docker image.
+Font by Mozilla Foundation, https://github.com/mozilla/twemoji-colr/releases/tag/v0.7.0
+Emoji artwork by Twitter and other contributors to Twemoji, https://github.com/twitter/twemoji
+Creative Commons Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/
+Upstream notices: https://github.com/mozilla/twemoji-colr/blob/v0.7.0/LICENSE.md
