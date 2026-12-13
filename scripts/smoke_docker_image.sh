@@ -43,6 +43,7 @@ for weight in ("Regular", "Bold"):
         ext = "ttc" if script == "CJK" else "ttf"
         assert (fonts / f"NotoSans{script}-{weight}.{ext}").is_file(), (script, weight)
 assert (fonts / "NotoColorEmoji.ttf").is_file()
+assert not list(Path("/app/telegram_share_bot").rglob("*.pyc"))
 assert not list(fonts.glob("NotoSerif*"))
 
 with TemporaryDirectory() as tmp:
@@ -52,6 +53,11 @@ with TemporaryDirectory() as tmp:
     for bold in (False, True):
         image = layout.text(sample, 27, 700, bold=bold, wrap=True)
         assert image.getbbox(), "Empty X post text"
+        # Fluent lacks regional indicators. Check for the Polish flag from Noto.
+        flag = layout.text("\U0001f1f5\U0001f1f1", 27, 100, bold=bold)
+        pixels = flag.get_flattened_data()
+        assert any(r > 180 and g < 80 and b < 100 and a > 200 for r, g, b, a in pixels)
+        assert any(min(r, g, b, a) > 230 for r, g, b, a in pixels)
         # Check for a shaded violet heart in author names and body text.
         heart = layout.text("\U0001f49c", 27, 100, bold=bold)
         violet = {

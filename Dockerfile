@@ -37,6 +37,21 @@ RUN apk add --no-cache upx \
     && upx --best --lzma /ffmpeg
 
 # ---------------------------------------------------------------------------
+# Keep font tooling and the full fallback font out of the runtime image.
+FROM python:3.11-alpine AS emoji
+WORKDIR /build
+RUN apk add --no-cache font-noto-emoji \
+    && pip install --no-cache-dir fonttools==4.62.1
+# Prefer Fluent 3D artwork for emoji runs. Noto covers missing glyphs.
+ADD --checksum=sha256:92fa8afa61db3d73cfba98441f1a723dbc7eec3adeda755bd2ea17a9d804ea6b --chmod=0644 \
+    https://raw.githubusercontent.com/wasi-master/wmkeyboard-addon-repository/8339ee23e4fa813353aaf0a68dc6b336d1b068b3/fonts/fluent-emoji.ttf \
+    /usr/share/fonts/FluentEmojiColor.ttf
+ADD --checksum=sha256:8f3735cda1f92a779d78af67cf86066bb1f07143dc22f2ac29394d9bc57ab21a \
+    https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt emoji-test.txt
+COPY scripts/subset_emoji.py .
+RUN python subset_emoji.py
+
+# ---------------------------------------------------------------------------
 # Runtime: Alpine Python + compressed static ffmpeg (no apt multimedia stack).
 # ---------------------------------------------------------------------------
 FROM python:3.11-alpine
@@ -52,15 +67,13 @@ COPY --from=ffmpeg /ffmpeg /usr/local/bin/ffmpeg
 
 WORKDIR /app
 
-# Prefer Fluent 3D artwork for emoji runs. Noto covers missing glyphs.
-ADD --checksum=sha256:92fa8afa61db3d73cfba98441f1a723dbc7eec3adeda755bd2ea17a9d804ea6b --chmod=0644 \
-    https://raw.githubusercontent.com/wasi-master/wmkeyboard-addon-repository/8339ee23e4fa813353aaf0a68dc6b336d1b068b3/fonts/fluent-emoji.ttf \
-    /usr/share/fonts/FluentEmojiColor.ttf
+COPY --from=emoji /usr/share/fonts/FluentEmojiColor.ttf /usr/share/fonts/FluentEmojiColor.ttf
+COPY --from=emoji /build/NotoColorEmoji.ttf /usr/share/fonts/noto/NotoColorEmoji.ttf
 COPY 99-x-emoji.conf /etc/fonts/conf.d/99-x-emoji.conf
 
 # X posts use Noto Sans regular and bold, including real CJK bold for author names.
 # Prune in the install layer so unused faces never enter the image.
-RUN apk add --no-cache pango-tools font-noto font-noto-cjk font-noto-emoji \
+RUN apk add --no-cache pango-tools font-noto font-noto-cjk \
         font-noto-arabic font-noto-hebrew font-noto-devanagari font-noto-thai \
     && find /usr/share/fonts/noto -type f \
         ! -name 'NotoSans*-Regular.ttf' ! -name 'NotoSans*-Bold.ttf' \
