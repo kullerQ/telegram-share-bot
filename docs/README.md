@@ -134,6 +134,8 @@ For a YouTube **clip**, either:
 
 ### Sharing X posts
 
+Polls in a post or its quote show the latest results available from FxEmbed when shared, including vote percentages, total votes and the remaining time or final status when available. The shared image or video is a snapshot. Share the link again to refresh it. Vote on X itself.
+
 For a public link such as `https://x.com/example/status/123`, choose **Post** or send `/post <link>` privately. You can optionally add `post - Render a public X post` to the BotFather command list. A numbered `/video/1` URL keeps Video and Audio choices. A `/photo/1` URL sends only the selected photo.
 
 The post view includes the author, text, available counts, UTC timestamp and up to one quoted post. Text and single images are sent as Telegram photos. Videos play within the post. Multiple images advance every two seconds, mixed attachments play in order, and long text scrolls in a video. Size, duration and processing limits still apply.
