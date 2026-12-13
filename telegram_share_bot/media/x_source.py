@@ -5,14 +5,16 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+from yt_dlp.jsinterp import js_number_to_string
 
 from telegram_share_bot.diagnostics import record
 from telegram_share_bot.media.models import DownloadError, MediaFormat
@@ -77,6 +79,7 @@ class Post:
     counts: tuple[int | None, ...]
     media: tuple[Attachment, ...]
     poll: Poll | None = None
+    affiliation: str = ""
 
 
 @dataclass(frozen=True)
@@ -179,6 +182,59 @@ async def thumbnail_candidate(c: httpx.AsyncClient, post_id: str, max_bytes: int
     return None
 
 
+def _x_syndication_token(status_id: str) -> str:
+    """Generate the short token used by X's public embedded-post endpoint."""
+    value = (int(status_id) / 1e15) * math.pi
+    return js_number_to_string(value, 36).translate(str.maketrans(dict.fromkeys("0.")))
+
+
+async def syndication(client: httpx.AsyncClient, status_id: str) -> object:
+    body = bytearray()
+    try:
+        async with client.stream(
+            "GET",
+            "https://cdn.syndication.twimg.com/tweet-result",
+            params={"id": status_id, "token": _x_syndication_token(status_id)},
+        ) as response:
+            response.raise_for_status()
+            async for chunk in response.aiter_bytes():
+                if len(body) + len(chunk) > 256 * 1024:
+                    return None
+                body.extend(chunk)
+        return json.loads(body)
+    except (httpx.HTTPError, ValueError, TypeError, OverflowError):
+        return None
+
+
+async def _with_affiliation(c: httpx.AsyncClient, data: dict[str, Any], post: Post) -> Post:
+    # FxEmbed omits X's business label. Only accept the original author's badge.
+    author_id = str(data["author"].get("id") or "")
+    post_id = str(data.get("id") or "")
+    if not post.verified or not author_id or not post_id.isdigit():
+        return post
+    try:
+        async with asyncio.timeout(2):
+            payload = await syndication(c, post_id)
+        if not isinstance(payload, dict) or payload.get("id_str") != post_id:
+            return post
+        user = payload.get("user")
+        if not isinstance(user, dict) or user.get("id_str") != author_id:
+            return post
+        label = user.get("highlighted_label") or {}
+        if label.get("user_label_type") != "BusinessLabel":
+            return post
+        url = label["badge"]["url"]
+        if not isinstance(url, str):
+            return post
+        parts = urlsplit(url)
+        if (parts.scheme == "https" and parts.netloc == "pbs.twimg.com"
+                and parts.path.startswith("/profile_images/")):
+            return replace(post, affiliation=parts._replace(query="", fragment="").geturl())
+    except (TimeoutError, KeyError, TypeError, AttributeError, ValueError):
+        pass
+    return post
+
+
 async def snapshot(url: str, fmt: MediaFormat, p: UserSharingSettings) -> Snapshot:
     target = x_target(url)
     if not target or target[1] != fmt.value:
@@ -194,6 +250,7 @@ async def snapshot(url: str, fmt: MediaFormat, p: UserSharingSettings) -> Snapsh
                     raise
                 data = await _lookup(c, post_id, "")
             posts = [parse_post(data, lang)]
+            sources = [data]
             if index:
                 if index > len(posts[0].media) or posts[0].media[index - 1].kind != "photo":
                     raise DownloadError("This attachment is not a photo.")
@@ -210,6 +267,12 @@ async def snapshot(url: str, fmt: MediaFormat, p: UserSharingSettings) -> Snapsh
                         pass
                 if not (quote.get("author") or {}).get("protected"):
                     posts.append(parse_post(quote, lang))
+                    sources.append(quote)
+            if not index:
+                posts = list(await asyncio.gather(*(
+                    _with_affiliation(c, source, post)
+                    for source, post in zip(sources, posts, strict=True)
+                )))
             return Snapshot(tuple(posts), p.x_theme, p.x_display, lang, index)
     except (httpx.HTTPError, TimeoutError, KeyError, ValueError, TypeError, AttributeError) as exc:
         raise DownloadError(TEMPORARY, retryable=True) from exc
@@ -248,6 +311,13 @@ async def fetch_assets(
                         await get(post.avatar, avatar, 2_000_000)
                     except (DownloadError, httpx.HTTPError):
                         avatar.unlink(missing_ok=True)
+                if post.affiliation and not s.photo_index:
+                    badge = root / f"affiliation{i}.png"
+                    try:
+                        async with asyncio.timeout(2):
+                            await get(post.affiliation, badge, 512_000)
+                    except (DownloadError, httpx.HTTPError, TimeoutError):
+                        badge.unlink(missing_ok=True)
                 for j, item in enumerate(post.media):
                     if s.photo_index and s.photo_index != j + 1:
                         continue
